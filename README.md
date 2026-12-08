@@ -320,6 +320,10 @@ for your user, then disables the ad/telemetry/OTA services.
 `Done. Reboot the box once...`. Reboot it once and confirm it lands back on the
 clean home.
 
+![The clean home screen](docs/img/clean-home.png)
+
+*CleanYourTV as the home screen.*
+
 <details>
 <summary>What exactly gets disabled</summary>
 
