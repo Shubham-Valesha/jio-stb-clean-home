@@ -221,7 +221,8 @@ through `winget`).
 
 Yes — native Windows is supported. `windows\stb.ps1` is a PowerShell port of every
 Linux script: same lab addresses, same task queue, same package list. You do not
-need Git Bash, WSL2 or a live USB.
+need Git Bash or a live USB. (Docker Desktop, which the setup installs, uses
+WSL 2 as its engine on Windows and turns it on for you.)
 
 **What it needs:** Windows 10/11, Docker Desktop in **Linux container** mode, and
 an Ethernet port (or a USB-to-Ethernet adapter). Python 3, `adb` and Docker
