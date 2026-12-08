@@ -26,6 +26,20 @@ install_pkgs() {
   fi
 }
 
+# Package names differ per distro. Try each candidate on its own and stop at the
+# first that exists: `pacman -S android-tools adb` would fail entirely because
+# Arch has no `adb` package, and Debian has no `android-tools`.
+install_one_of() {
+  local p
+  for p in "$@"; do
+    if install_pkgs "$p" >/dev/null 2>&1; then
+      ok "installed $p"
+      return 0
+    fi
+  done
+  return 1
+}
+
 info "Finding the wired Ethernet interface"
 IFACE="${IFACE:-}"
 if [ -z "$IFACE" ]; then
@@ -46,10 +60,10 @@ if [ "${#need[@]}" -gt 0 ]; then
   # Package names differ per distro; try the common ones.
   for p in "${need[@]}"; do
     case "$p" in
-      docker)               install_pkgs docker || true ;;
-      docker-compose-plugin) install_pkgs docker-compose-plugin docker-compose || true ;;
-      adb)                  install_pkgs android-tools adb || true ;;
-      python3-pycryptodome) install_pkgs python-pycryptodome python3-pycryptodome || true ;;
+      docker)                install_one_of docker || true ;;
+      docker-compose-plugin) install_one_of docker-compose-plugin docker-compose || true ;;
+      adb)                   install_one_of android-tools adb || true ;;
+      python3-pycryptodome)  install_one_of python-pycryptodome python3-pycryptodome || true ;;
     esac
   done
 else

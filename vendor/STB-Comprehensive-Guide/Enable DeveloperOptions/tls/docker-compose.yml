@@ -30,10 +30,13 @@ services:
       GENIEACS_CWMP_ACCESS_LOG_FILE: ""
       GENIEACS_NBI_ACCESS_LOG_FILE: ""
     ports:
-      - "7547:7547"   # cwmp  (CPE)
-      - "7557:7557"   # nbi   (REST)
-      - "7567:7567"   # fs
-      - "3000:3000"   # ui
+      # The box only needs the TLS front-end (pass_front.py on 8443), which
+      # forwards to CWMP on 127.0.0.1. Keep the admin/API ports on localhost so
+      # they are not exposed to whatever Wi-Fi network the laptop is on.
+      - "127.0.0.1:7547:7547"   # cwmp  (CPE)
+      - "127.0.0.1:7557:7557"   # nbi   (REST)
+      - "7567:7567"             # fs    (file server)
+      - "127.0.0.1:3000:3000"   # ui    (web UI, admin/admin)
     networks: [acs]
 
 networks:
