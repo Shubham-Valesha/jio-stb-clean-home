@@ -148,6 +148,16 @@ that call locally, then ask it to switch on ADB. That is the whole trick.
 
 ---
 
+## How this was built
+
+Written and tested in [opencode](https://opencode.ai) with a free model
+(DeepSeek V4.1 Flash Free at the time of writing), on two real boxes. A human
+did the cable swaps and verified every step; the agent wrote the scripts and the
+docs. The `AGENTS.md` in this repo is the same playbook, so an agent on the free
+tier can walk you through the procedure.
+
+---
+
 ## Credits
 
 Built on the excellent [STB-Comprehensive-Guide](https://github.com/ramneet4002/STB-Comprehensive-Guide)
