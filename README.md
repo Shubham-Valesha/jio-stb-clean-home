@@ -23,7 +23,7 @@ sudo bash scripts/setup-laptop.sh
 sudo bash scripts/start-acs.sh
 
 # Power-cycle the box: unplug the power plug, wait 5 s, plug it back in
-bash scripts/unlock-adb.sh        # it will ask you to power-cycle once more
+bash scripts/unlock-adb.sh        # waits for it, then asks you to power-cycle once more
 bash scripts/jio-clean-home.sh 192.168.10.2:5555
 
 # Move the cable back to your router, then:

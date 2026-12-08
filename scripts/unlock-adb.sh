@@ -31,7 +31,10 @@ curl -s -o /dev/null --max-time 3 "$NBI_URL/devices/" \
   || die "GenieACS is not reachable at $NBI_URL. Start it with: sudo bash scripts/start-acs.sh"
 
 if [ -z "$DEVICE" ]; then
-  DEVICE="$(python3 - "$NBI_URL" <<'PY'
+  info "Waiting for the box to check in (up to 2 min)"
+  echo "  If it is already on, power-cycle it: unplug the power plug, wait 5 s, plug it back in."
+  for _ in $(seq 1 40); do
+    if DEVICE="$(python3 - "$NBI_URL" <<'PY'
 import json, sys, urllib.request
 base = sys.argv[1]
 with urllib.request.urlopen(base + "/devices/?projection=_id,_lastInform", timeout=5) as r:
@@ -42,7 +45,13 @@ if not devs:
 devs.sort(key=lambda d: d.get("_lastInform") or "", reverse=True)
 print(devs[0]["_id"])
 PY
-)" || die "No box has checked in yet. Cold-boot it while the stack is running, then retry."
+)"; then
+      [ -n "$DEVICE" ] && break
+    fi
+    DEVICE=""
+    sleep 3
+  done
+  [ -n "$DEVICE" ] || die "No box checked in. Is the stack running and the cable in the LAN port?"
 fi
 info "Box: $DEVICE"
 
