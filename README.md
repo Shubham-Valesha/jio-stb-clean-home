@@ -709,6 +709,23 @@ Play Store. If you used `--strict`, re-enable it with
 </details>
 
 <details>
+<summary><b>Can I sideload my own APKs?</b></summary>
+
+Yes — over ADB. The cleanup installs the new launcher with `adb install`, so any
+APK installs the same way. Bring ADB back with the cable procedure, then:
+
+```bash
+adb -s 192.168.10.2:5555 install -r your-app.apk
+```
+
+`adb install` works whether or not "install unknown apps" is enabled, because it
+is a shell-user install. On the box itself there is no Play Store, so Jio Store
+is the only built-in installer — which is exactly why the default cleanup keeps
+it.
+
+</details>
+
+<details>
 <summary><b>Will an OTA update bring the ads back?</b></summary>
 
 The updaters are disabled and automatic updates are frozen. If one slips
