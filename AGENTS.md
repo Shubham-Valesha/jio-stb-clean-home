@@ -36,6 +36,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     git clone https://github.com/Shubham-Valesha/jio-stb-clean-home
     cd jio-stb-clean-home
 } else {
+    $ProgressPreference = 'SilentlyContinue'   # makes the download fast on PS 5.1
     $zip = Join-Path $env:TEMP 'jio-stb-clean-home.zip'
     Invoke-WebRequest 'https://github.com/Shubham-Valesha/jio-stb-clean-home/archive/refs/heads/main.zip' -OutFile $zip
     Expand-Archive $zip -DestinationPath $HOME -Force
@@ -71,6 +72,9 @@ Start every round with the machine-readable state:
 |---|---|
 | Linux | `bash scripts/stb.sh next` |
 | Windows | `.\windows\stb.ps1 next` |
+
+On **macOS or any other OS**: stop and tell the user that only Linux and Windows
+are automated. Do not improvise a port.
 
 It prints `KEY=value` lines. Read `NEXT_ACTION`, `NEXT_COMMAND` and
 `NEXT_INSTRUCTION`, then do exactly that. After the step, run `next` again.
