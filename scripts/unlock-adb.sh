@@ -24,8 +24,11 @@ done
 TARGET="$STB_IP:5555"
 
 require_cmd curl
-require_cmd python3
 require_cmd adb
+ACS="$REPO_ROOT/scripts/acs.py"
+PY="$(py_bin)"
+"$PY" -c 'import urllib.request' 2>/dev/null \
+  || die "No usable Python 3 found. Install python3 and retry."
 
 curl -s -o /dev/null --max-time 3 "$NBI_URL/devices/" \
   || die "GenieACS is not reachable at $NBI_URL. Start it with: sudo bash scripts/start-acs.sh"
@@ -33,55 +36,16 @@ curl -s -o /dev/null --max-time 3 "$NBI_URL/devices/" \
 if [ -z "$DEVICE" ]; then
   info "Waiting for the box to check in (up to 2 min)"
   echo "  If it is already on, power-cycle it: unplug the power plug, wait 5 s, plug it back in."
-  for _ in $(seq 1 40); do
-    if DEVICE="$(python3 - "$NBI_URL" <<'PY'
-import json, sys, urllib.request
-base = sys.argv[1]
-with urllib.request.urlopen(base + "/devices/?projection=_id,_lastInform", timeout=5) as r:
-    devs = json.load(r)
-devs = [d for d in devs if d.get("_id")]
-if not devs:
-    sys.exit(1)
-devs.sort(key=lambda d: d.get("_lastInform") or "", reverse=True)
-print(devs[0]["_id"])
-PY
-)"; then
-      [ -n "$DEVICE" ] && break
-    fi
-    DEVICE=""
-    sleep 3
-  done
-  [ -n "$DEVICE" ] || die "No box checked in. Is the stack running and the cable in the LAN port?"
+  DEVICE="$("$PY" "$ACS" wait --url "$NBI_URL" --timeout 120)" \
+    || die "No box checked in. Is the stack running and the cable in the LAN port?"
 fi
 info "Box: $DEVICE"
 
 info "Clearing queued tasks that could fault ahead of ours"
-python3 - "$NBI_URL" "$DEVICE" <<'PY'
-import json, sys, urllib.request, urllib.parse
-base, dev = sys.argv[1], sys.argv[2]
-q = urllib.parse.quote(json.dumps({"device": dev}))
-with urllib.request.urlopen(f"{base}/tasks/?query={q}", timeout=5) as r:
-    tasks = json.load(r)
-for t in tasks:
-    req = urllib.request.Request(f"{base}/tasks/{t['_id']}", method="DELETE")
-    urllib.request.urlopen(req, timeout=5).read()
-print(f"  removed {len(tasks)} task(s)")
-PY
+"$PY" "$ACS" clear --url "$NBI_URL" --device "$DEVICE"
 
 info "Queuing Device.JioSTB.USB.USBDebugging=true"
-python3 - "$NBI_URL" "$DEVICE" <<'PY'
-import json, sys, urllib.request, urllib.parse
-base, dev = sys.argv[1], sys.argv[2]
-body = json.dumps({
-    "name": "setParameterValues",
-    "parameterValues": [["Device.JioSTB.USB.USBDebugging", True, "xsd:boolean"]],
-}).encode()
-req = urllib.request.Request(
-    f"{base}/devices/{urllib.parse.quote(dev, safe='')}/tasks",
-    data=body, method="POST", headers={"Content-Type": "application/json"})
-with urllib.request.urlopen(req, timeout=5) as r:
-    print(f"  HTTP {r.status}")
-PY
+"$PY" "$ACS" queue --url "$NBI_URL" --device "$DEVICE"
 
 info "Restarting the ACS so it reloads the task queue"
 read -r -a DOCKER <<<"$(docker_cmd)"
@@ -100,7 +64,7 @@ else
   echo
   info "Waiting up to ${WAIT}s for ADB on $TARGET ..."
   if ! wait_for_port "$STB_IP" 5555 "$WAIT"; then
-    die "ADB did not open. See docs/04-troubleshooting.md (the box may have missed the Inform)."
+    die "ADB did not open. See README.md#troubleshooting (the box may have missed the Inform)."
   fi
   ok "Port 5555 is open"
 fi

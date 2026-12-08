@@ -13,6 +13,17 @@ people, and their licences are kept with their code.
 It packages the JFC-Group/Housekeeping-PoC work by **ak_0o7** and **Otus9051**,
 including the TLS front-end, the DHCP/DNS helper and the ADB task scripts.
 
+Local changes made in this repository (all small and documented in the commit
+history):
+
+- `tls/docker-compose.yml`: the GenieACS admin/API ports (`7547`, `7557`, `3000`)
+  are bound to `127.0.0.1` instead of all interfaces.
+- `eth_server.py`: the HTTP 204 captive portal binds to `192.168.10.1:80`
+  instead of `0.0.0.0:80`, so it cannot clash with another local web server.
+- The ADB task queueing was rewritten as `scripts/acs.py` so the Linux and
+  Windows front-ends share the same safe logic (clear tasks, queue only
+  `USBDebugging`).
+
 ## CleanYourTV
 
 - Package: `com.gathin.tvhome`

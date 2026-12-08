@@ -5,7 +5,10 @@ agent: build
 
 Read `AGENTS.md` and `README.md` first.
 
-Then walk me through the whole procedure on my Jio STB:
+Then walk me through the whole procedure on my Jio STB. Detect my OS first:
+- Linux: use `scripts/*.sh`.
+- Windows: use `windows/stb.ps1` with the same actions.
+- macOS: stop and explain that only Linux and Windows are automated.
 
 1. Check my laptop and the cable.
 2. Run the laptop setup and start the local ACS.

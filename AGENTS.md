@@ -48,6 +48,27 @@ Store is the only way to install apps.
 
 ---
 
+## Windows
+
+On Windows, use `windows/stb.ps1` for every step. Do not ask the user to install
+Git Bash, WSL or a live USB — the native port does the same work.
+
+| Linux | Windows |
+|---|---|
+| `bash scripts/doctor.sh` | `.\windows\stb.ps1 doctor` |
+| `sudo bash scripts/setup-laptop.sh` | `.\windows\stb.ps1 setup` |
+| `sudo bash scripts/start-acs.sh` | `.\windows\stb.ps1 start` |
+| `bash scripts/unlock-adb.sh` | `.\windows\stb.ps1 unlock` |
+| `bash scripts/jio-clean-home.sh` | `.\windows\stb.ps1 clean` |
+| `bash scripts/jio-restore-home.sh` | `.\windows\stb.ps1 restore` |
+| `sudo bash scripts/cleanup.sh` | `.\windows\stb.ps1 cleanup` |
+
+`setup` and `cleanup` ask for administrator rights. Docker Desktop must be in
+**Linux container** mode. The helper must run as a normal Windows process on the
+physical adapter; WSL2 NAT cannot serve DHCP/DNS to the box.
+
+---
+
 ## The procedure
 
 Run from the repo root. Every command is on the laptop.

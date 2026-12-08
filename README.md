@@ -33,6 +33,8 @@ sudo bash scripts/cleanup.sh
 That is the whole thing. Everything below is detail, checkpoints, and what to do
 when a step misbehaves.
 
+On **Windows**, the same procedure is `windows\stb.ps1` — see [Windows](#windows).
+
 > `192.168.10.1` and `192.168.10.2` are **fixed lab addresses** used only on the
 > direct cable. They never touch your router or your normal network.
 
@@ -43,7 +45,7 @@ when a step misbehaves.
 - [What this does](#what-this-does)
 - [Is my box supported?](#is-my-box-supported)
 - [What you need](#what-you-need)
-  - [Windows and macOS](#windows-and-macos)
+  - [Windows](#windows)
 - [Step by step](#step-by-step)
   - [1. Prepare the laptop](#step-1-prepare-the-laptop)
   - [2. Start the local server](#step-2-start-the-local-server)
@@ -123,7 +125,8 @@ to stay clean.
 
 ## What you need
 
-- [ ] A **Linux laptop** with NetworkManager (Arch, Debian/Ubuntu, Fedora, openSUSE).
+- [ ] A **Linux laptop** with NetworkManager (Arch, Debian/Ubuntu, Fedora, openSUSE),
+      **or a Windows 10/11 laptop** with Docker Desktop.
 - [ ] **Docker** — the setup script installs it if missing.
 - [ ] **Internet on the laptop** — Wi-Fi is easiest, because the cable is about to
       be used by the box. The script pulls the Docker images before switching the
@@ -132,8 +135,7 @@ to stay clean.
 - [ ] The box, its **12 V power adapter**, and its **remote**.
 - [ ] ~15 minutes, and **two power cycles**.
 
-Windows and macOS are not supported by these scripts — see
-[Windows and macOS](#windows-and-macos) below for the options.
+macOS is not covered yet.
 
 ### Before you start
 
@@ -144,43 +146,80 @@ adb version
 bash scripts/doctor.sh   # optional: checks everything below for you
 ```
 
-If something is missing, the setup script installs it.
+On Windows, the equivalent is:
+
+```powershell
+Get-NetAdapter            # note the wired adapter's Name
+.\windows\stb.ps1 doctor
+```
+
+If something is missing, the setup script installs it (including on Windows,
+through `winget`).
 
 > **Never run the setup with the cable plugged into your router.** It puts a
 > static address on that port. The script only creates and edits its own profile,
 > but the cable must go to the box.
 
-### Windows and macOS
+### Windows
 
-The scripts here are Linux-only: they use NetworkManager, `ufw` and `ip`. The
-unlock itself is not Linux-specific, so you have three options, easiest first.
+Yes — native Windows is supported. `windows\stb.ps1` is a PowerShell port of every
+Linux script: same lab addresses, same task queue, same package list. You do not
+need Git Bash, WSL2 or a live USB.
 
-1. **Boot a Linux live USB** on the Windows laptop. Nothing to install, the
-   scripts run as written, and you reboot back into Windows afterwards. This is
-   what I would do.
-2. **Native Windows**, using the Windows path in the
-   [upstream guide](https://github.com/ramneet4002/STB-Comprehensive-Guide):
-   Docker Desktop with Linux containers, Python 3 + `pip install pycryptodome`,
-   `netsh` for the static address and firewall, and Git Bash for the shell
-   scripts. It works, but it is untested by this project. One gotcha: queue
-   **only** `USBDebugging` and restart the `genieacs` container afterwards — the
-   upstream task injector also queues parameters that `JMSD200A` rejects with
-   `9007`, which stalls the queue.
-3. **A Raspberry Pi** on the cable, if you have one. Same requirements as the
-   laptop: Docker and a static `192.168.10.1/24` on its Ethernet port.
+**What it needs:** Windows 10/11, Docker Desktop in **Linux container** mode, and
+an Ethernet port (or a USB-to-Ethernet adapter). Python 3, `adb` and Docker
+Desktop are installed with `winget` when they are missing (and `winget` is
+available); otherwise the error names the package to install.
 
-**WSL2 alone is not enough.** Its default NAT network cannot serve DHCP or DNS
-to the box over the physical link. Windows 11 mirrored networking can, but it is
-fiddly; the live USB is simpler.
+From PowerShell in the repo folder:
 
-**macOS** is the same story: Docker and the Python helpers run, but the network
-setup is manual (`networksetup`) and the scripts assume Linux.
+```powershell
+.\windows\stb.ps1 setup     # asks for admin: tools, images, firewall, 192.168.10.1
+.\windows\stb.ps1 start
+.\windows\stb.ps1 unlock    # cold-boot the box when it asks
+.\windows\stb.ps1 clean
+.\windows\stb.ps1 cleanup   # asks for admin: DHCP and firewall restored
+```
+
+You can also double-click `windows\stb.cmd` for this help, or run
+`windows\stb.cmd setup` from `cmd.exe`.
+
+The Linux and Windows commands line up exactly:
+
+| Step | Linux | Windows |
+|---|---|---|
+| Check everything | `bash scripts/doctor.sh` | `.\windows\stb.ps1 doctor` |
+| Prepare the laptop | `sudo bash scripts/setup-laptop.sh` | `.\windows\stb.ps1 setup` |
+| Start the server | `sudo bash scripts/start-acs.sh` | `.\windows\stb.ps1 start` |
+| Turn on ADB | `bash scripts/unlock-adb.sh` | `.\windows\stb.ps1 unlock` |
+| Clean the box | `bash scripts/jio-clean-home.sh` | `.\windows\stb.ps1 clean` |
+| Restore the box | `bash scripts/jio-restore-home.sh` | `.\windows\stb.ps1 restore` |
+| Restore the laptop | `sudo bash scripts/cleanup.sh` | `.\windows\stb.ps1 cleanup` |
+
+Things worth knowing:
+
+- The first `setup` can take a few minutes. Docker Desktop is large and may ask
+  you to enable WSL 2 or sign out once. Finish that, open Docker Desktop, then
+  re-run `setup`. `doctor` tells you what is still missing.
+- It sets `192.168.10.1/24` with `New-NetIPAddress` and opens **only the Ethernet
+  adapter** in Windows Firewall. `cleanup` removes both and turns DHCP back on.
+- It refuses to run if Docker Desktop is in Windows-container mode.
+- WSL2 is not used for the helper: DHCP and DNS have to answer on the physical
+  Ethernet port, so the helper runs as a normal Windows process.
+- macOS is not covered yet. The Python helpers run there, but the network setup
+  would need a separate `networksetup` script.
+
+> **The same warning applies:** plug the cable into the box, not into your
+> router, before running `setup`.
 
 ---
 
 ## Step by step
 
 Each step has a **checkpoint**. Do not move on until it passes.
+
+> The commands below are the Linux ones. On Windows, every step is the same but
+> the command is `.\windows\stb.ps1 <action>` — see the table in [Windows](#windows).
 
 ### Step 1: Prepare the laptop
 
@@ -417,14 +456,22 @@ internet again.
 Run this first — it checks the whole chain and tells you the next command:
 
 ```bash
-bash scripts/doctor.sh
+bash scripts/doctor.sh          # Linux
+```
+
+```powershell
+.\windows\stb.ps1 doctor        # Windows
 ```
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | `No wired Ethernet interface found` | no cable/adapter | plug in, or set `IFACE=` |
+| `No wired Ethernet adapter found` | no cable/adapter (Windows) | plug in, or pass `-InterfaceAlias "Ethernet"` |
 | setup dies at `docker compose pull` | no internet | connect Wi-Fi, re-run |
 | `does not have 192.168.10.1/24` | profile not active | `sudo nmcli connection up jio-stb-direct` |
+| `Docker Desktop is not running` | Docker not started | open Docker Desktop; finish WSL 2 setup if asked |
+| `Docker Desktop is using Windows containers` | wrong container mode | right-click the tray icon → *Switch to Linux containers* |
+| `UDP 67 is held by ...` | another DHCP server (often ICS) | stop Internet Connection Sharing, or disable it for that adapter |
 | no DHCP lines after boot | wrong port, or not power-cycled by the plug | check LAN port, unplug 5 s |
 | DHCP but no DNS | firewall | `sudo ufw status`, re-run setup |
 | DNS but no `Inform` | box cached the old server, or TLS rejected | power-cycle again; check the log for certificate errors |
@@ -450,6 +497,14 @@ A healthy boot, in order: `DHCP Discover → Offer 192.168.10.2 → ACK`, then
 `HTTP 204`, then `DNS acs.oss.jio.com → 192.168.10.1`, then a TLS connect and
 `POST /ftacs-digest/ACS`.
 
+On Windows:
+
+```powershell
+$G = "vendor\STB-Comprehensive-Guide\Enable DeveloperOptions"
+Get-Content "$G\eth_server.log" -Tail 40 -Wait
+Get-Content "$G\tls\pass_front.log" -Tail 40 -Wait
+```
+
 A `9007 Invalid parameter value` fault means a bad parameter was queued. Clear
 the tasks and queue only `USBDebugging` (`unlock-adb.sh` does this).
 
@@ -463,6 +518,16 @@ sudo bash scripts/start-acs.sh
 bash scripts/unlock-adb.sh
 ```
 
+On Windows:
+
+```powershell
+.\windows\stb.ps1 cleanup
+# replug the cable into the box, then
+.\windows\stb.ps1 setup
+.\windows\stb.ps1 start
+.\windows\stb.ps1 unlock
+```
+
 Re-running is safe. A failed attempt does not damage the box.
 
 ---
@@ -473,6 +538,10 @@ Re-running is safe. A failed attempt does not damage the box.
 
 ```bash
 bash scripts/jio-restore-home.sh 192.168.10.2:5555
+```
+
+```powershell
+.\windows\stb.ps1 restore
 ```
 
 That reinstalls the stock Jio launcher, re-enables every package, clears the
@@ -547,7 +616,8 @@ Play Store. If you used `--strict`, re-enable it with
 <summary><b>Will an OTA update bring the ads back?</b></summary>
 
 The updaters are disabled and automatic updates are frozen. If one slips
-through, re-run `scripts/jio-ads-off.sh`.
+through, re-run `scripts/jio-ads-off.sh` (Linux) or `.\windows\stb.ps1 clean`
+(Windows).
 
 </details>
 
@@ -565,6 +635,17 @@ The second boot delivers that task. There is no way to poke the box remotely.
 The first unlock needs the box to talk to *our* server instead of Jio's, which
 means controlling DHCP and DNS on the network it boots onto. Afterwards, ADB over
 Wi-Fi works normally.
+
+</details>
+
+<details>
+<summary><b>Does it work on a Windows laptop?</b></summary>
+
+Yes. `windows\stb.ps1` is a full PowerShell port, not a Git Bash wrapper. It
+needs Docker Desktop in Linux-container mode, sets `192.168.10.1/24` with
+`New-NetIPAddress`, and opens only the Ethernet adapter in Windows Firewall.
+`cleanup` turns DHCP back on and removes the rule. `setup` can install Python,
+`adb` and Docker Desktop through `winget`.
 
 </details>
 
@@ -589,7 +670,8 @@ is not legal advice.
 <details>
 <summary><b>I broke something.</b></summary>
 
-Run `scripts/jio-restore-home.sh <ip>:5555`. If ADB is gone, do a factory reset
+Run `scripts/jio-restore-home.sh <ip>:5555` (Linux) or
+`.\windows\stb.ps1 restore` (Windows). If ADB is gone, do a factory reset
 and start over. Nothing here is permanent.
 
 </details>
@@ -618,6 +700,11 @@ Written and tested in [opencode](https://opencode.ai) with a free model
 the cable swaps and verified every step; the agent wrote the scripts and the docs.
 The `AGENTS.md` in this repo is the same playbook, so an agent on the free tier
 can walk you through the procedure.
+
+The Windows port (`windows/stb.ps1`) is a PowerShell translation of the same
+procedure: same lab addresses, same one-task rule, same package list. It is
+newer than the Linux scripts, so if a Windows-specific step misbehaves,
+`.\windows\stb.ps1 doctor` names the broken link in the chain.
 
 ### Let opencode drive it
 

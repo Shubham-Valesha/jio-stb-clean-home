@@ -79,9 +79,11 @@ def run_http_portal():
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
-        sock.bind(('0.0.0.0', 80))
+        # Bind only to the direct-link address, so an existing web server on the
+        # laptop's Wi-Fi/Ethernet port does not block the captive portal.
+        sock.bind((SERVER_IP, 80))
         sock.listen(10)
-        print("[*] Captive Portal server listening on port 80 (HTTP 204 responder)...")
+        print(f"[*] Captive Portal server listening on {SERVER_IP}:80 (HTTP 204 responder)...")
     except Exception as e:
         print(f"[-] HTTP port 80 bind notice: {e}")
         return
