@@ -5,6 +5,7 @@ rem   windows\stb.cmd start
 rem   windows\stb.cmd unlock
 rem   windows\stb.cmd clean
 rem   windows\stb.cmd cleanup
+rem Agents should call stb.ps1 directly: next, doctor, unlock -QueueOnly, unlock -WaitOnly
 setlocal
 
 if "%~1"=="" (

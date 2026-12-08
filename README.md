@@ -19,21 +19,22 @@ git clone https://github.com/Shubham-Valesha/jio-stb-clean-home
 cd jio-stb-clean-home
 
 # Plug the LAN cable: laptop <-> the box's LAN port
-sudo bash scripts/setup-laptop.sh
-sudo bash scripts/start-acs.sh
+sudo bash scripts/stb.sh setup
+sudo bash scripts/stb.sh start
 
 # Power-cycle the box: unplug the power plug, wait 5 s, plug it back in
-bash scripts/unlock-adb.sh        # waits for it, then asks you to power-cycle once more
-bash scripts/jio-clean-home.sh 192.168.10.2:5555
+bash scripts/stb.sh unlock         # queues ADB, then asks you to cold-boot again
+bash scripts/stb.sh clean 192.168.10.2:5555
 
 # Move the cable back to your router, then:
-sudo bash scripts/cleanup.sh
+sudo bash scripts/stb.sh cleanup
 ```
 
 That is the whole thing. Everything below is detail, checkpoints, and what to do
 when a step misbehaves.
 
-On **Windows**, the same procedure is `windows\stb.ps1` — see [Windows](#windows).
+On **Windows**, the same steps are `.\windows\stb.ps1 setup`, `start`, `unlock`,
+`clean`, `cleanup` — see [Windows](#windows).
 
 > `192.168.10.1` and `192.168.10.2` are **fixed lab addresses** used only on the
 > direct cable. They never touch your router or your normal network.
@@ -43,6 +44,7 @@ On **Windows**, the same procedure is `windows\stb.ps1` — see [Windows](#windo
 ## Contents
 
 - [What this does](#what-this-does)
+- [Let an agent do it](#let-an-agent-do-it)
 - [Is my box supported?](#is-my-box-supported)
 - [What you need](#what-you-need)
   - [Windows](#windows)
@@ -101,6 +103,30 @@ subscription bypass. It changes settings on a device you own.
 
 ---
 
+## Let an agent do it
+
+This repo is written to be driven by an agent that reads [`AGENTS.md`](AGENTS.md).
+Open the folder in [opencode](https://opencode.ai) and say:
+
+> Follow AGENTS.md and clean my Jio STB. Only ask me when I need to touch the box.
+
+The agent runs `next`, follows `NEXT_ACTION`, and stops only for the physical
+parts: plug the cable, two cold boots, accept the ADB dialog, and move the cable
+back. The same loop works on Linux and Windows:
+
+```bash
+bash scripts/stb.sh next            # Linux: machine-readable state
+```
+
+```powershell
+.\windows\stb.ps1 next              # Windows: same keys, same actions
+```
+
+You do not need to understand the commands below to use the agent, but they are
+the same commands it runs, so you can follow along or take over at any point.
+
+---
+
 ## Is my box supported?
 
 | Model | Android | Firmware tested | Clean home + ads off | ADB after a reboot |
@@ -143,7 +169,7 @@ macOS is not covered yet.
 nmcli device status      # note the "ethernet" device, e.g. enp2s0
 docker compose version
 adb version
-bash scripts/doctor.sh   # optional: checks everything below for you
+bash scripts/stb.sh doctor   # optional: checks everything below for you
 ```
 
 On Windows, the equivalent is:
@@ -188,13 +214,14 @@ The Linux and Windows commands line up exactly:
 
 | Step | Linux | Windows |
 |---|---|---|
-| Check everything | `bash scripts/doctor.sh` | `.\windows\stb.ps1 doctor` |
-| Prepare the laptop | `sudo bash scripts/setup-laptop.sh` | `.\windows\stb.ps1 setup` |
-| Start the server | `sudo bash scripts/start-acs.sh` | `.\windows\stb.ps1 start` |
-| Turn on ADB | `bash scripts/unlock-adb.sh` | `.\windows\stb.ps1 unlock` |
-| Clean the box | `bash scripts/jio-clean-home.sh` | `.\windows\stb.ps1 clean` |
-| Restore the box | `bash scripts/jio-restore-home.sh` | `.\windows\stb.ps1 restore` |
-| Restore the laptop | `sudo bash scripts/cleanup.sh` | `.\windows\stb.ps1 cleanup` |
+| Check everything | `bash scripts/stb.sh doctor` | `.\windows\stb.ps1 doctor` |
+| Machine-readable state | `bash scripts/stb.sh next` | `.\windows\stb.ps1 next` |
+| Prepare the laptop | `sudo bash scripts/stb.sh setup` | `.\windows\stb.ps1 setup` |
+| Start the server | `sudo bash scripts/stb.sh start` | `.\windows\stb.ps1 start` |
+| Turn on ADB | `bash scripts/stb.sh unlock` (queue, boot, then `--wait-only`) | `.\windows\stb.ps1 unlock` |
+| Clean the box | `bash scripts/stb.sh clean 192.168.10.2:5555` | `.\windows\stb.ps1 clean` |
+| Restore the box | `bash scripts/stb.sh restore 192.168.10.2:5555` | `.\windows\stb.ps1 restore` |
+| Restore the laptop | `sudo bash scripts/stb.sh cleanup` | `.\windows\stb.ps1 cleanup` |
 
 Things worth knowing:
 
@@ -252,7 +279,7 @@ Each step has a **checkpoint**. Do not move on until it passes.
 Plug the cable into the laptop and into the **LAN** port on the box, then:
 
 ```bash
-sudo bash scripts/setup-laptop.sh
+sudo bash scripts/stb.sh setup
 ```
 
 It will:
@@ -271,7 +298,7 @@ It will:
 
 | Message | Fix |
 |---|---|
-| `No wired Ethernet interface found` | plug the cable in, or run `IFACE=enp3s0 sudo bash scripts/setup-laptop.sh` |
+| `No wired Ethernet interface found` | plug the cable in, or run `IFACE=enp3s0 sudo bash scripts/stb.sh setup` |
 | dies at `docker compose pull` | no internet; connect Wi-Fi and re-run |
 | `Could not put 192.168.10.1 on ...` | cable not in the box, or the profile did not come up: `sudo nmcli connection up jio-stb-direct` |
 
@@ -282,7 +309,7 @@ It will:
 ### Step 2: Start the local server
 
 ```bash
-sudo bash scripts/start-acs.sh
+sudo bash scripts/stb.sh start
 ```
 
 This starts GenieACS + MongoDB in Docker, then the DHCP/DNS helper, which starts
@@ -352,7 +379,7 @@ the firewall is the usual cause: `sudo ufw status`.
 ### Step 4: Turn on ADB
 
 ```bash
-bash scripts/unlock-adb.sh
+bash scripts/stb.sh unlock
 ```
 
 It clears the task queue, queues **one** task (`USBDebugging=true`), restarts the
@@ -403,7 +430,7 @@ adb connect 192.168.10.2:5555
 ### Step 5: Clean the box
 
 ```bash
-bash scripts/jio-clean-home.sh 192.168.10.2:5555
+bash scripts/stb.sh clean 192.168.10.2:5555
 ```
 
 This installs CleanYourTV, makes it the home screen, removes the stock launcher
@@ -466,7 +493,7 @@ adb -s $T shell 'pm list packages -d' | wc -l                        # count
 Move the cable from the laptop to your **router** (the box end stays), then:
 
 ```bash
-sudo bash scripts/cleanup.sh
+sudo bash scripts/stb.sh cleanup
 ```
 
 It stops the server, removes the firewall rule, deletes `jio-stb-direct`, and
@@ -482,7 +509,7 @@ internet again.
 Run this first — it checks the whole chain and tells you the next command:
 
 ```bash
-bash scripts/doctor.sh          # Linux
+bash scripts/stb.sh doctor      # Linux
 ```
 
 ```powershell
@@ -507,7 +534,7 @@ bash scripts/doctor.sh          # Linux
 | `adb` says `offline` | stale transport | `adb kill-server && adb connect 192.168.10.2:5555` |
 | `more than one device` | old Wi-Fi transport listed | `adb disconnect <old-ip>:5555` |
 | home unchanged after cleanup | stock launcher still default | re-run `install-launcher.sh`, reboot |
-| ads return after an update | OTA installed | re-run `jio-ads-off.sh` |
+| ads return after an update | OTA installed | re-run `bash scripts/stb.sh clean 192.168.10.2:5555` |
 | box not found over mDNS later | different network | `adb connect <box-ip>:5555` |
 
 ### Read the two logs
@@ -537,11 +564,11 @@ the tasks and queue only `USBDebugging` (`unlock-adb.sh` does this).
 ### Start over
 
 ```bash
-sudo bash scripts/cleanup.sh
+sudo bash scripts/stb.sh cleanup
 # replug the cable into the box, then
-sudo bash scripts/setup-laptop.sh
-sudo bash scripts/start-acs.sh
-bash scripts/unlock-adb.sh
+sudo bash scripts/stb.sh setup
+sudo bash scripts/stb.sh start
+bash scripts/stb.sh unlock
 ```
 
 On Windows:
@@ -563,7 +590,7 @@ Re-running is safe. A failed attempt does not damage the box.
 ### Restore the stock launcher and re-enable everything
 
 ```bash
-bash scripts/jio-restore-home.sh 192.168.10.2:5555
+bash scripts/stb.sh restore 192.168.10.2:5555
 ```
 
 ```powershell
@@ -642,7 +669,7 @@ Play Store. If you used `--strict`, re-enable it with
 <summary><b>Will an OTA update bring the ads back?</b></summary>
 
 The updaters are disabled and automatic updates are frozen. If one slips
-through, re-run `scripts/jio-ads-off.sh` (Linux) or `.\windows\stb.ps1 clean`
+through, re-run `bash scripts/stb.sh clean 192.168.10.2:5555` (Linux) or `.\windows\stb.ps1 clean`
 (Windows).
 
 </details>
@@ -696,7 +723,7 @@ is not legal advice.
 <details>
 <summary><b>I broke something.</b></summary>
 
-Run `scripts/jio-restore-home.sh <ip>:5555` (Linux) or
+Run `bash scripts/stb.sh restore 192.168.10.2:5555` (Linux) or
 `.\windows\stb.ps1 restore` (Windows). If ADB is gone, do a factory reset
 and start over. Nothing here is permanent.
 

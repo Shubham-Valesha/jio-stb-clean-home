@@ -1,0 +1,100 @@
+name: Linux
+
+on:
+  push:
+    paths:
+      - 'scripts/**'
+      - 'AGENTS.md'
+      - 'README.md'
+      - '.github/workflows/linux.yml'
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'AGENTS.md'
+      - 'README.md'
+      - '.github/workflows/linux.yml'
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    name: Syntax, entry points, root guard, docs
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Shell and Python syntax
+        shell: bash
+        run: |
+          for f in scripts/*.sh; do
+            bash -n "$f"
+            echo "  ok $f"
+          done
+          python3 -m py_compile scripts/acs.py scripts/check-docs.py
+          'python: OK'
+
+      - name: shellcheck (errors only)
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck -x -S error scripts/*.sh
+          'shellcheck: OK'
+
+      - name: Entry points
+        shell: bash
+        run: |
+          bash scripts/stb.sh help
+          bash scripts/stb.sh help | grep -q 'next'
+
+          out="$(bash scripts/stb.sh next || true)"
+          echo "$out"
+          echo "$out" | grep -q '^PLATFORM=linux'
+          echo "$out" | grep -q '^NEXT_ACTION='
+          echo "$out" | grep -q '^NEXT_INSTRUCTION='
+
+      - name: Root guard is agent-friendly
+        shell: bash
+        run: |
+          set +e
+          out="$(bash scripts/stb.sh setup 2>&1)"
+          code=$?
+          set -e
+          echo "$out"
+          echo "$code"
+          [ "$code" -eq 3 ]
+          echo "$out" | grep -q '^NEED_SUDO=1'
+          echo "$out" | grep -q '^NEXT_COMMAND=sudo bash scripts/stb.sh setup'
+
+      - name: Unlock flags
+        shell: bash
+        run: |
+          bash scripts/unlock-adb.sh --help | grep -q -- '--queue'
+          bash scripts/unlock-adb.sh --help | grep -q -- '--wait-only'
+          set +e
+          bash scripts/unlock-adb.sh --queue --wait-only 2>&1 | grep -q 'not both'
+          code=${PIPESTATUS[0]}
+          set -e
+          [ "$code" -eq 1 ]
+
+      - name: Queued-task marker
+        shell: bash
+        run: |
+          # A queued ADB task must be visible to `next`, and a stale marker must
+          # not wedge the loop.
+          out="$(bash scripts/stb.sh next || true)"
+          echo "$out" | grep -q '^UNLOCK_QUEUED=no'
+
+          mkdir -p .state
+          date +%s > .state/unlock-queued
+          out="$(bash scripts/stb.sh next || true)"
+          echo "$out" | grep -q '^UNLOCK_QUEUED=yes'
+
+          echo 1 > .state/unlock-queued
+          out="$(bash scripts/stb.sh next || true)"
+          echo "$out" | grep -q '^UNLOCK_QUEUED=no'
+          [ ! -f .state/unlock-queued ]
+
+      - name: Docs links
+        shell: bash
+        run: python3 scripts/check-docs.py

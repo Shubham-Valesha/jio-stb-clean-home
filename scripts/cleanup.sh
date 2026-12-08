@@ -33,5 +33,6 @@ elif [ -n "$IFACE" ]; then
 fi
 
 rm -f "$STATE_DIR/previous-conn"
+rm -f "$STATE_DIR/unlock-queued"
 echo
 echo "Done. You can unplug the cable and move it back to the router."

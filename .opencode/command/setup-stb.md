@@ -3,19 +3,28 @@ description: Unlock ADB and remove ads from a Jio STB over a LAN cable
 agent: build
 ---
 
-Read `AGENTS.md` and `README.md` first.
+Read `AGENTS.md` and `README.md` first. Then drive the whole procedure yourself;
+I only touch the box when you ask.
 
-Then walk me through the whole procedure on my Jio STB. Detect my OS first:
-- Linux: use `scripts/*.sh`.
-- Windows: use `windows/stb.ps1` with the same actions.
+Detect my OS first:
+- Linux: run `bash scripts/stb.sh next`
+- Windows: run `.\windows\stb.ps1 next`
 - macOS: stop and explain that only Linux and Windows are automated.
 
-1. Check my laptop and the cable.
-2. Run the laptop setup and start the local ACS.
-3. Tell me exactly when to cold-boot the box.
-4. Enable ADB and wait for the authorisation dialog.
-5. Apply the clean home and ad removal.
-6. Restore my laptop's networking.
+Then loop:
 
-Ask before anything destructive, never print my Wi-Fi password, serial number,
-MAC address or IP addresses, and verify each step before moving on.
+1. Read `NEXT_ACTION`, `NEXT_COMMAND` and `NEXT_INSTRUCTION` from `next`.
+2. Run `NEXT_COMMAND` when there is one. On Linux, `setup`, `start`, `stop` and
+   `cleanup` need `sudo`; if you cannot type into the password prompt, give me
+   the exact `NEXT_COMMAND` line and wait.
+3. For `unlock`: run the queue form, tell me to cold-boot the box, then run the
+   wait form. Wait for me to confirm each physical action.
+4. For `power_cycle`, `adapter`, `accept_adb` or `switch_containers`, give me
+   `NEXT_INSTRUCTION` and wait.
+5. Re-run `next` after every step.
+6. Stop at `done`, then run `cleanup` and tell me to move the cable back.
+
+Only ask me to: plug the cable, cold-boot the box (twice), accept the ADB dialog
+on the TV, and move the cable back. Ask before anything destructive, never print
+my Wi-Fi password, serial number, MAC address or IP addresses, and verify each
+step with `next` before moving on.

@@ -1,36 +1,139 @@
-# AGENTS.md — instructions for the coding agent
+# AGENTS.md — the runbook for the coding agent
 
-You are helping a non-expert turn a **JioFiber set-top box** into an ad-free box
-with the **CleanYourTV** launcher, using a laptop and one LAN cable.
+You are the driver. The user is helping with their hands, not their terminal.
+Your job: take a stock **JioFiber set-top box** to an ad-free **CleanYourTV**
+home over one LAN cable, on **Linux or Windows**, without the user having to
+work out a single command.
 
-Read this whole file before running anything. Then follow
-`README.md` step by step.
+Read this whole file first. Then run the loop below. Do not improvise commands
+that are not printed by `next`.
+
+---
+
+## The one rule
+
+Start every round with the machine-readable state:
+
+| OS | Command |
+|---|---|
+| Linux | `bash scripts/stb.sh next` |
+| Windows | `.\windows\stb.ps1 next` |
+
+It prints `KEY=value` lines. Read `NEXT_ACTION`, `NEXT_COMMAND` and
+`NEXT_INSTRUCTION`, then do exactly that. After the step, run `next` again.
+Repeat until `NEXT_ACTION=done`.
+
+`doctor` is the same check in prose, for the user. `next` is for you.
+
+---
+
+## The loop
+
+```
+loop:
+  state = next
+  if NEXT_ACTION == done:        finish
+  if NEXT_ACTION in setup/start/clean/restore:
+      run NEXT_COMMAND           (sudo on Linux, UAC on Windows)
+  if NEXT_ACTION == unlock:
+      run unlock --queue
+      read POWER_CYCLE_NOW -> ask user to power-cycle
+      run unlock --wait-only
+  if NEXT_ACTION == unlock_wait:
+      ask user to cold-boot the box (it is queued, not lost)
+      run unlock --wait-only
+  if NEXT_ACTION in power_cycle/adapter/accept_adb/switch_containers:
+      give the user NEXT_INSTRUCTION, wait for them, then re-run next
+```
+
+Never queue extra parameters, never skip a checkpoint, never run `cleanup`
+before the user has seen the clean home.
+
+---
+
+## What `NEXT_ACTION` means
+
+| Action | Who acts | What happens |
+|---|---|---|
+| `adapter` | user | plug an Ethernet cable/adapter into the PC |
+| `setup` | you | install tools, pull images, firewall, set `192.168.10.1/24` |
+| `start` | you | start GenieACS + DHCP/DNS/TLS helper |
+| `power_cycle` | user | unplug box power, wait 5 s, plug back in (first boot) |
+| `unlock` | you + user | queue `USBDebugging`, user cold-boots (second boot), wait for ADB |
+| `unlock_wait` | you + user | a task is already queued; user cold-boots, then just wait |
+| `accept_adb` | user | tick **Always allow** and press **Allow** on the TV |
+| `switch_containers` | user | Docker Desktop → *Switch to Linux containers* |
+| `clean` | you | install CleanYourTV, remove stock launcher, disable ads/OTA |
+| `done` | you | verify, then `cleanup` and tell the user to move the cable |
+
+`NEXT_COMMAND` is always a literal command. `NEXT_INSTRUCTION` is what to say to
+the user. Do not replace either with a guess.
+
+---
+
+## Linux: root steps
+
+`setup`, `start`, `stop`, `cleanup` need root. `scripts/stb.sh` prints
+`NEED_SUDO=1` and `NEXT_COMMAND=sudo ...` and exits `3` if you run it unprivileged.
+
+- Run the `sudo` line. If the terminal can take a password, let the user type it.
+- If you cannot type into a password prompt, stop and show the user exactly one
+  line:
+
+  ```
+  sudo bash scripts/stb.sh setup
+  ```
+
+- Never use `sudo -n`, never pipe a password, never write a sudoers rule.
+- The other steps (`unlock`, `clean`, `restore`, `connect`, `doctor`, `next`)
+  never need root.
+
+## Windows: admin steps
+
+`setup` and `cleanup` self-elevate. Tell the user a **UAC prompt** will appear and
+to click **Yes**. The elevated window pauses so the result stays readable.
+
+Everything else runs as the normal user. Docker Desktop must be in **Linux
+container** mode; if `next` says `switch_containers`, that is a user click, not a
+command.
+
+---
+
+## The user only does four things
+
+1. **Plug the cable** into the PC and into the box's **LAN** port.
+2. **Cold-boot** the box when you say so — unplug the 12 V power, wait 5 s, plug
+   it back in. Standby is not enough.
+3. **Accept ADB** on the TV once: tick **Always allow**, press **Allow**.
+4. **Move the cable** back to the router when you say the box is done.
+
+Say one action at a time. Wait for confirmation before continuing.
 
 ---
 
 ## Hard rules
 
-1. **Never print, log, or commit personal data.** That includes Wi-Fi names and
-   passwords, serial numbers, MAC addresses, device IDs, public IPs, and the
-   user's LAN addresses. Refer to them as `<box>`, `<router>`, `<wifi>`.
-2. **Never ask for or store a Wi-Fi password in a file.** If you must read one
-   from NetworkManager, read it into a variable and never echo it.
-3. **Ask before anything destructive**: uninstalling an app, disabling a package
-   not on the list below, factory reset, `adb reboot`, or deleting a
-   NetworkManager profile you did not create.
-4. **Do not modify firmware, bootloader, or recovery.** This procedure does not
-   need it.
-5. **Keep every streaming app enabled.** If a command would disable one, stop.
-6. **Verify each step** before moving on. A command that returned is not proof.
-7. **Use the user's terminal for `sudo`.** Do not assume passwordless sudo and do
-   not try to work around a password prompt.
+1. **Never print, log, or commit personal data.** No Wi-Fi names/passwords,
+   serials, MACs, device IDs, public IPs, or the user's LAN addresses. Use
+   `<box>`, `<router>`, `<wifi>`.
+2. **Never ask for or store a Wi-Fi password.** If you must read one, keep it in
+   a variable and never echo it.
+3. **Ask before anything destructive** that is not in the standard flow:
+   uninstalling an app, disabling a package not on the list, factory reset,
+   `adb reboot`, deleting a network profile you did not create.
+4. **Do not modify firmware, bootloader, or recovery.** Not needed.
+5. **Keep every streaming app enabled.** If a step would disable one, stop.
+6. **Verify each step.** A command that returned is not proof; re-run `next`.
+7. **Use the user's terminal for `sudo`.** Do not assume passwordless sudo.
 
 ---
 
 ## What "done" means
 
-- The box boots to **CleanYourTV**, with no Jio launcher and no ads.
-- These services are disabled for user 0 (see `scripts/jio-ads-off.sh`):
+`next` reports `NEXT_ACTION=done` when all of this is true:
+
+- `CLEAN_HOME=yes` — CleanYourTV is the default launcher.
+- These are disabled for user 0 (the clean step does it):
   `com.jio.stbadservice`, `com.jio.bioscopecontentservice`,
   `com.jio.systemstats`, `com.rjil.podlogservice`, `com.jio.adc.aka`,
   `com.jio.adc.embedded`, `com.jio.backgroundscheduler`,
@@ -38,143 +141,129 @@ Read this whole file before running anything. Then follow
   `com.jio.httpupdate`, `com.jio.usbupdate`.
 - `ota_disable_automatic_update=1`.
 - JioTV+, Live TV, Netflix, Prime Video, Hotstar, Sun NXT, the remote, casting
-  and Settings all still open.
-- The laptop's networking is restored (`scripts/cleanup.sh`) and the cable is
-  back on the router.
+  and Settings still open.
+- The laptop's networking is restored and the cable is back on the router.
 
-`--strict` additionally disables Jio Store and the Jio promo apps. Only use it if
-the user explicitly asks, and warn that **the box has no Play Store**, so Jio
-Store is the only way to install apps.
+`--strict` / `-Strict` additionally disables Jio Store and the promo apps. Only
+use it if the user explicitly asks, and warn that the box has **no Play Store**,
+so Jio Store is the only way to install apps.
 
 ---
 
-## Windows
+## Linux commands (behind `scripts/stb.sh`)
 
-On Windows, use `windows/stb.ps1` for every step. Do not ask the user to install
-Git Bash, WSL or a live USB — the native port does the same work.
-
-| Linux | Windows |
+| Action | Command |
 |---|---|
-| `bash scripts/doctor.sh` | `.\windows\stb.ps1 doctor` |
-| `sudo bash scripts/setup-laptop.sh` | `.\windows\stb.ps1 setup` |
-| `sudo bash scripts/start-acs.sh` | `.\windows\stb.ps1 start` |
-| `bash scripts/unlock-adb.sh` | `.\windows\stb.ps1 unlock` |
-| `bash scripts/jio-clean-home.sh` | `.\windows\stb.ps1 clean` |
-| `bash scripts/jio-restore-home.sh` | `.\windows\stb.ps1 restore` |
-| `sudo bash scripts/cleanup.sh` | `.\windows\stb.ps1 cleanup` |
+| state | `bash scripts/stb.sh next` |
+| report | `bash scripts/stb.sh doctor` |
+| setup | `sudo bash scripts/stb.sh setup` |
+| start | `sudo bash scripts/stb.sh start` |
+| unlock (queue) | `bash scripts/stb.sh unlock --queue` |
+| unlock (wait) | `bash scripts/stb.sh unlock --wait-only` |
+| clean | `bash scripts/stb.sh clean 192.168.10.2:5555` |
+| restore | `bash scripts/stb.sh restore 192.168.10.2:5555` |
+| connect | `bash scripts/stb.sh connect` |
+| stop | `sudo bash scripts/stb.sh stop` |
+| cleanup | `sudo bash scripts/stb.sh cleanup` |
 
-`setup` and `cleanup` ask for administrator rights. Docker Desktop must be in
-**Linux container** mode. The helper must run as a normal Windows process on the
-physical adapter; WSL2 NAT cannot serve DHCP/DNS to the box.
+## Windows commands (behind `windows/stb.ps1`)
 
-To check the port without hardware, run `.\windows\stb.ps1 doctor` and
-`.\windows\tests\queue-test.ps1` (mock GenieACS, no Docker or box needed). CI
-runs both on `windows-latest`.
+| Action | Command |
+|---|---|
+| state | `.\windows\stb.ps1 next` |
+| report | `.\windows\stb.ps1 doctor` |
+| setup | `.\windows\stb.ps1 setup` |
+| start | `.\windows\stb.ps1 start` |
+| unlock (queue) | `.\windows\stb.ps1 unlock -QueueOnly` |
+| unlock (wait) | `.\windows\stb.ps1 unlock -WaitOnly` |
+| clean | `.\windows\stb.ps1 clean` |
+| restore | `.\windows\stb.ps1 restore` |
+| connect | `.\windows\stb.ps1 connect` |
+| stop | `.\windows\stb.ps1 stop` |
+| cleanup | `.\windows\stb.ps1 cleanup` |
 
 ---
 
-## The procedure
+## The procedure, with checkpoints
 
-Run from the repo root. Every command is on the laptop.
+### 1. Setup (`NEXT_ACTION=setup`)
 
-### 1. Prepare the laptop
+Linux: `sudo bash scripts/stb.sh setup`
+Windows: `.\windows\stb.ps1 setup`
 
-```bash
-sudo bash scripts/setup-laptop.sh
-```
-
-- Detects the wired interface automatically (`IFACE=enpXsY` overrides it).
-- Installs `docker`, `adb`, `python-pycryptodome` if missing.
+- Installs Docker, `adb`, Python/pycryptodome (Linux) or Python, `adb`, Docker
+  Desktop (Windows, via `winget`).
 - Pulls the ACS images **before** switching the cable to the lab address.
-- Creates a NetworkManager profile `jio-stb-direct` with `192.168.10.1/24`,
-  `never-default`, autoconnect off.
+- Opens the firewall on the cable port only.
+- Sets `192.168.10.1/24`, `never-default`, autoconnect off.
 
-If the laptop has no Wi-Fi, the pull must happen before the switch — the script
-already does this. Do not reorder it.
+Checkpoint: `next` shows `LAB_ADDRESS=present`, `FIREWALL` present, Docker
+`ready`.
 
-### 2. Start the local ACS
+### 2. Start (`NEXT_ACTION=start`)
 
-```bash
-sudo bash scripts/start-acs.sh
-```
+Linux: `sudo bash scripts/stb.sh start`
+Windows: `.\windows\stb.ps1 start`
 
 Starts GenieACS + MongoDB in Docker, then `eth_server.py` (DHCP, DNS, captive
-portal) which itself starts `pass_front.py` (TLS on 8443/9443).
+portal) which starts `pass_front.py` (TLS on 8443/9443).
 
-Check: `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7557/devices/`
-returns `200`.
+Checkpoint: `next` shows `NBI=up`.
 
-### 3. Cold-boot the box
+### 3. First cold boot (`NEXT_ACTION=power_cycle`)
 
-Ask the user to **unplug the power plug, wait 5 seconds, plug it back in**.
-Standby on the remote is not enough.
+Tell the user: *unplug the box's power, wait 5 seconds, plug it back in.*
 
-Check the log for a DHCP lease and DNS resolution:
+Checkpoint: `next` shows `BOX_REACHABLE=yes`.
 
-```bash
-tail -n 40 "vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/eth_server.log"
-```
+### 4. Unlock (`NEXT_ACTION=unlock`)
 
-Then confirm the box registered:
+Run the **queue** form first:
 
-```bash
-curl -s http://127.0.0.1:7557/devices/ | python3 -m json.tool
-```
+Linux: `bash scripts/stb.sh unlock --queue`
+Windows: `.\windows\stb.ps1 unlock -QueueOnly`
 
-### 4. Enable ADB
+It deletes stale tasks, queues **only** `Device.JioSTB.USB.USBDebugging=true`,
+and restarts `genieacs` so the queue is reloaded. Then it stops and prints
+`POWER_CYCLE_NOW=1`.
 
-```bash
-bash scripts/unlock-adb.sh
-```
+Tell the user to cold-boot the box again. Then run the **wait** form:
 
-This is where most attempts fail. The script already encodes the workarounds:
+Linux: `bash scripts/stb.sh unlock --wait-only`
+Windows: `.\windows\stb.ps1 unlock -WaitOnly`
 
-- It **deletes every queued task** for the box first. On `JMSD200A`, parameters
-  `Device.JioSTB.FOTA.*` and `Device.JioSTB.USB.DebugValidityDate` fault with
-  **9007 (Invalid parameter value)** and block the rest of the queue.
-- It queues **only** `Device.JioSTB.USB.USBDebugging = true`.
-- It **restarts the `genieacs` container** so the CWMP process reloads the queue.
-  GenieACS caches tasks at startup; tasks added afterwards have been observed to
-  vanish without being delivered.
-- It then asks for a **second cold boot**. The box's connection-request port
-  (7547) is closed and its periodic Inform interval is 24 h, so boot is the only
-  reliable trigger.
+`--queue` records that a task is waiting, so if you re-run `next` before the box
+boots it reports `NEXT_ACTION=unlock_wait` instead of queueing again. In that
+state, the box just needs its cold boot; run the wait form, do not re-queue.
 
-If ADB still does not open:
+Checkpoint: `next` shows `ADB_DEVICE=device` and a `MODEL`. If the TV shows
+*Allow USB debugging?*, the user ticks **Always allow**.
 
-1. Confirm the task is gone from `/tasks/` after the boot (it means it was
-   delivered).
-2. Check `tls/pass_front.log` for a `SetParameterValues` request containing
-   `USBDebugging`.
-3. Cold-boot once more. Do not queue extra parameters "to be safe".
+Why it is split: the box's connection-request port is closed and its periodic
+Inform is 24 h, so a boot is the only reliable trigger. Queueing and booting must
+be separate, and the wait must not block before the user knows what to do.
 
-### 5. Clean the box
+### 5. Clean (`NEXT_ACTION=clean`)
 
-```bash
-bash scripts/jio-clean-home.sh 192.168.10.2:5555
-```
+Linux: `bash scripts/stb.sh clean 192.168.10.2:5555`
+Windows: `.\windows\stb.ps1 clean`
 
-Runs `install-launcher.sh` (CleanYourTV, home, Home-key guard, clock screensaver,
-stock launcher removed for user 0) and `jio-ads-off.sh` (packages + OTA freeze).
+Installs CleanYourTV, makes it home, removes the stock launcher for user 0,
+disables the ad/telemetry/OTA packages, freezes automatic updates.
 
-Verify:
+Checkpoint: `next` shows `CLEAN_HOME=yes`. Reboot the box once; it must land on
+CleanYourTV, and every app must still open.
 
-```bash
-adb -s 192.168.10.2:5555 shell getprop ro.product.model
-adb -s 192.168.10.2:5555 shell 'pm list packages -d' | wc -l
-adb -s 192.168.10.2:5555 shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME'
-```
+### 6. Cleanup (`NEXT_ACTION=done`)
 
-The last command must resolve to `com.gathin.tvhome/.MainActivity`.
+Linux: `sudo bash scripts/stb.sh cleanup`
+Windows: `.\windows\stb.ps1 cleanup`
 
-### 6. Restore the laptop and move the cable
+Stops the stack, removes the firewall rule, deletes `jio-stb-direct` (Linux) or
+restores the saved IP/DHCP state (Windows), and re-activates the previous
+connection.
 
-```bash
-sudo bash scripts/cleanup.sh
-```
-
-Stops the stack, removes the ufw rule, deletes `jio-stb-direct`, and
-re-activates the profile that was active before.
+Then tell the user to move the cable back to the router.
 
 ---
 
@@ -183,47 +272,74 @@ re-activates the profile that was active before.
 | Model | Notes |
 |---|---|
 | `JMSC200A` | Tested, firmware `25.1.23`. Clean result is persistent. ADB works while the ACS is reachable at boot. |
-| `JMSD200A` | Tested, firmware `25.1.9`. Same result, but **ADB does not survive a boot without the ACS**. Re-run the cable procedure to get it back. Also rejects the FOTA/validity parameters with 9007. |
+| `JMSD200A` | Tested, firmware `25.1.9`. Same result, but **ADB does not survive a boot without the ACS**. Re-run the cable procedure to get it back. Also rejects `Device.JioSTB.FOTA.*` and `Device.JioSTB.USB.DebugValidityDate` with `9007`; queue only `USBDebugging`. |
 | `JMSK200A` | Listed as supported upstream, **not tested**. Expect the `JMSC200A` path. |
 | JHS / other families | Different certificate chain. **Stop** and tell the user it is unsupported. |
 
-Identify the model before starting:
-
-```bash
-adb shell getprop ro.product.model
-adb shell getprop ro.build.display.id
-```
-
-Before ADB exists, the model is printed on the box or in Settings → About.
+`next` prints `MODEL=` once ADB is connected. Before ADB exists, the model is on
+the box or in Settings → About. Report the model and firmware, never the serial
+or device ID.
 
 ---
 
-## After ADB is gone
+## When a step fails
 
-If the box reboots without the ACS, ADB closes. That is normal and does **not**
-affect the clean home. Do not re-run the cleanup scripts to "fix" it.
+Always re-run `next` first and read the state. Then:
 
-To restore ADB later: plug the cable back into the laptop, run
-`scripts/setup-laptop.sh`, `scripts/start-acs.sh`, `scripts/unlock-adb.sh`,
-cold-boot, then `scripts/cleanup.sh`.
+| State | Fix |
+|---|---|
+| `IFACE=` empty | user plugs the cable/adapter; Linux can pass `IFACE=enpXsY` |
+| `DOCKER=missing/stopped` | `setup` installs/starts it; Windows: open Docker Desktop once |
+| `DOCKER=windows-containers` | Windows: switch to Linux containers |
+| `LAB_ADDRESS=missing` | `setup` |
+| `NBI=down` | `start`; if it still fails, show the container logs |
+| `BOX_REACHABLE=no` | cable in LAN port, then cold boot |
+| `ADB_PORT=closed`, `UNLOCK_QUEUED=no` | `unlock` (queue → cold boot → wait) |
+| `ADB_PORT=closed`, `UNLOCK_QUEUED=yes` | user cold-boots, then `unlock --wait-only` |
+| `ADB_DEVICE=unauthorized` | user accepts the dialog on the TV |
+| `ADB_DEVICE=offline` | `adb kill-server`, then `unlock --wait-only` |
+| `CLEAN_HOME=no` after clean | re-run `clean`, then reboot the box |
+| `9007 Invalid parameter value` | stale bad task; `unlock --queue` clears it — do not add parameters |
+| two devices listed | `adb disconnect <old-ip>:5555` |
+| OTA brought ads back | re-run `clean` |
+
+Do not loop more than twice on the same failure. Re-run `next`, and if the state
+did not change, explain the exact line to the user instead of guessing.
+
+Linux logs:
+
+```bash
+tail -n 40 "vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/eth_server.log"
+tail -n 40 "vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/tls/pass_front.log"
+```
+
+Windows logs:
+
+```powershell
+$G = "vendor\STB-Comprehensive-Guide\Enable DeveloperOptions"
+Get-Content "$G\eth_server.log" -Tail 40 -Wait
+Get-Content "$G\tls\pass_front.log" -Tail 40 -Wait
+```
 
 ---
 
 ## Rollback
 
-```bash
-bash scripts/jio-restore-home.sh <ip>:5555
-```
+Linux: `bash scripts/stb.sh restore 192.168.10.2:5555` (box) and `sudo bash scripts/stb.sh cleanup` (laptop)
+Windows: `.\windows\stb.ps1 restore` and `.\windows\stb.ps1 cleanup`
 
-Restores the stock launcher, re-enables all packages, and unfreezes OTA.
-A factory reset also undoes everything, but wipes the user's apps and logins.
+The restore puts the stock launcher back, re-enables every package, clears the
+accessibility and screensaver overrides, and unfreezes OTA. CleanYourTV stays
+installed; remove it with `adb uninstall com.gathin.tvhome`. A factory reset also
+undoes everything but wipes apps and logins.
 
 ---
 
 ## Communication
 
-- One physical action at a time. Wait for the user to confirm before continuing.
+- One physical action at a time. Wait for the user to confirm.
 - Say what you are about to run and why, in plain language.
-- When a step is slow (Docker pull, boot), say so instead of going quiet.
-- Report the model and firmware you detected, but never the serial or device ID.
+- When a step is slow (Docker pull, boot, TLS wait), say so instead of going quiet.
+- Report the model and firmware, never the serial or device ID.
 - If you are unsure whether a package is safe to disable, leave it enabled.
+- End with: what changed, what still works, and how to undo it.

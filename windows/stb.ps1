@@ -23,7 +23,7 @@
 [CmdletBinding()]
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('setup', 'start', 'stop', 'unlock', 'clean', 'restore', 'connect', 'cleanup', 'doctor', 'help')]
+    [ValidateSet('setup', 'start', 'stop', 'unlock', 'clean', 'restore', 'connect', 'cleanup', 'doctor', 'next', 'help')]
     [string]$Action = 'help',
 
     [string]$InterfaceAlias = '',
@@ -32,6 +32,8 @@ param(
     [switch]$Strict,
     [switch]$NoInstall,
     [switch]$PauseOnExit,
+    [switch]$QueueOnly,
+    [switch]$WaitOnly,
     [int]$Wait = 360
 )
 
@@ -102,6 +104,9 @@ Jio STB Clean Home - Windows
   .\windows\stb.ps1 stop      Stop the helper and containers (keep the network).
   .\windows\stb.ps1 cleanup   Stop everything and restore the laptop's network.
   .\windows\stb.ps1 doctor    Read-only check with a "next step" hint.
+  .\windows\stb.ps1 next      Machine-readable state + next action (for agents).
+  .\windows\stb.ps1 unlock -QueueOnly   Queue the task, then stop and tell you to reboot.
+  .\windows\stb.ps1 unlock -WaitOnly    Wait for port 5555 and connect (after the reboot).
 
 Options:
   -InterfaceAlias "Ethernet"   Pick the adapter if auto-detect is wrong.
@@ -666,6 +671,171 @@ function Queue-Adb([string]$Device) {
 }
 
 # ---------------------------------------------------------------------------
+# Agent-facing state
+# ---------------------------------------------------------------------------
+
+$UnlockMarker = Join-Path $StateDir 'unlock-queued'
+
+function Set-UnlockQueued {
+    New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
+    (Get-Date).ToUniversalTime().ToString('o') | Set-Content -Path $UnlockMarker -Encoding ascii
+}
+
+function Clear-UnlockQueued {
+    Remove-Item -Path $UnlockMarker -Force -ErrorAction SilentlyContinue
+}
+
+# A queued task only runs at the next boot. Remember it so `next` asks the
+# agent to wait, not to queue a second task. Stale markers (over an hour) are
+# ignored so a failed attempt cannot wedge the loop.
+function Test-UnlockQueued {
+    if (-not (Test-Path $UnlockMarker)) { return $false }
+    $raw = Get-Content $UnlockMarker -ErrorAction SilentlyContinue | Select-Object -First 1
+    $when = [datetime]::MinValue
+    if (-not [datetime]::TryParse([string]$raw, [ref]$when)) {
+        Clear-UnlockQueued
+        return $false
+    }
+    if (((Get-Date).ToUniversalTime() - $when.ToUniversalTime()).TotalMinutes -gt 60) {
+        Clear-UnlockQueued
+        return $false
+    }
+    return $true
+}
+
+function Show-Next {
+    if (-not $script:Adb) { $script:Adb = Resolve-Adb }
+
+    $adapter = Find-WiredAdapter $InterfaceAlias
+    $alias = ''
+    if ($adapter) { $alias = $adapter.Name }
+
+    if ($alias -and (Test-LabAddress $alias)) { $lab = 'present' } else { $lab = 'missing' }
+
+    $fwCount = 0
+    if ($alias) {
+        $fwCount = @(Get-NetFirewallRule -DisplayName "$FirewallName*" -ErrorAction SilentlyContinue).Count
+    }
+    if ($fwCount -gt 0) { $fw = 'present' } else { $fw = 'missing' }
+
+    $script:Docker = Get-DockerExe
+    if (-not $script:Docker) {
+        $docker = 'missing'
+    }
+    elseif (-not (Test-DockerReady)) {
+        $docker = 'stopped'
+    }
+    elseif (-not (Test-DockerLinux)) {
+        $docker = 'windows-containers'
+    }
+    else {
+        $docker = 'ready'
+    }
+
+    if (Test-TcpPort '127.0.0.1' 7557) { $nbi = 'up' } else { $nbi = 'down' }
+    if (Test-TcpPort '127.0.0.1' 8443) { $tls = 'up' } else { $tls = 'down' }
+    if (@(Get-NetUDPEndpoint -LocalPort 67 -ErrorAction SilentlyContinue).Count -gt 0) { $dhcp = 'up' } else { $dhcp = 'down' }
+
+    if (Test-Connection -ComputerName $StbIp -Count 1 -Quiet -ErrorAction SilentlyContinue) { $box = 'yes' } else { $box = 'no' }
+    if (Test-TcpPort $StbIp 5555) { $adbPort = 'open' } else { $adbPort = 'closed' }
+    if (Test-UnlockQueued) { $queued = 'yes' } else { $queued = 'no' }
+
+    $target = "${StbIp}:5555"
+    $devState = 'no'
+    if ($script:Adb) {
+        foreach ($row in @(& $script:Adb devices 2>$null)) {
+            $fields = $row -split '\s+'
+            if ($fields.Count -ge 2 -and $fields[0] -eq $target) { $devState = $fields[1]; break }
+        }
+    }
+
+    $model = 'unknown'
+    $clean = 'no'
+    if ($devState -eq 'device') {
+        $m = ((& $script:Adb -s $target shell getprop ro.product.model 2>$null) -join '').Trim()
+        if ($m) { $model = $m }
+        & $script:Adb -s $target shell pm path com.gathin.tvhome 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) {
+            $homeActivity = ((& $script:Adb -s $target shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' 2>$null) -join "`n").Trim()
+            if ($homeActivity -match 'com\.gathin\.tvhome') { $clean = 'yes' }
+        }
+    }
+
+    $nextAction = ''
+    $nextCommand = ''
+    $nextInstruction = ''
+
+    if (-not $alias) {
+        $nextAction = 'adapter'
+        $nextInstruction = "Plug an Ethernet cable or USB adapter into the PC, then plug the other end into the box's LAN port."
+    }
+    elseif ($docker -eq 'windows-containers') {
+        $nextAction = 'switch_containers'
+        $nextInstruction = 'Docker Desktop is set to Windows containers. Right-click its tray icon and choose "Switch to Linux containers".'
+    }
+    elseif ($docker -eq 'missing' -or $docker -eq 'stopped' -or -not $script:Adb) {
+        $nextAction = 'setup'
+        $nextCommand = '.\windows\stb.ps1 setup'
+        $nextInstruction = 'Install the missing tools and prepare the direct cable (asks for admin).'
+    }
+    elseif ($lab -eq 'missing' -or $fw -eq 'missing') {
+        $nextAction = 'setup'
+        $nextCommand = '.\windows\stb.ps1 setup'
+        $nextInstruction = 'Prepare the PC: firewall and 192.168.10.1 on the Ethernet port (asks for admin).'
+    }
+    elseif ($nbi -ne 'up') {
+        $nextAction = 'start'
+        $nextCommand = '.\windows\stb.ps1 start'
+        $nextInstruction = 'Start the local ACS server.'
+    }
+    elseif ($box -ne 'yes') {
+        $nextAction = 'power_cycle'
+        $nextInstruction = "Make sure the cable is in the box's LAN port, then unplug the box's power, wait 5 seconds, and plug it back in."
+    }
+    elseif ($adbPort -ne 'open' -and $queued -eq 'yes') {
+        $nextAction = 'unlock_wait'
+        $nextCommand = '.\windows\stb.ps1 unlock -WaitOnly'
+        $nextInstruction = 'The ADB task is queued. Cold-boot the box now: unplug its power, wait 5 seconds, plug it back in. Then run the wait step.'
+    }
+    elseif ($adbPort -ne 'open') {
+        $nextAction = 'unlock'
+        $nextCommand = '.\windows\stb.ps1 unlock -QueueOnly'
+        $nextInstruction = 'Queue the ADB task, then reboot the box when asked.'
+    }
+    elseif ($devState -ne 'device') {
+        $nextAction = 'accept_adb'
+        $nextInstruction = "On the TV, tick 'Always allow' and press Allow with the remote."
+    }
+    elseif ($clean -ne 'yes') {
+        $nextAction = 'clean'
+        $nextCommand = '.\windows\stb.ps1 clean'
+        $nextInstruction = 'Install the clean home and disable ads, telemetry and OTA.'
+    }
+    else {
+        $nextAction = 'done'
+        $nextInstruction = 'The box is already cleaned. Nothing else to do.'
+    }
+
+    Write-Host 'PLATFORM=windows'
+    Write-Host "IFACE=$alias"
+    Write-Host "LAB_ADDRESS=$lab"
+    Write-Host "FIREWALL=$fw"
+    Write-Host "DOCKER=$docker"
+    Write-Host "NBI=$nbi"
+    Write-Host "TLS=$tls"
+    Write-Host "DHCP=$dhcp"
+    Write-Host "BOX_REACHABLE=$box"
+    Write-Host "ADB_PORT=$adbPort"
+    Write-Host "ADB_DEVICE=$devState"
+    Write-Host "UNLOCK_QUEUED=$queued"
+    Write-Host "MODEL=$model"
+    Write-Host "CLEAN_HOME=$clean"
+    Write-Host "NEXT_ACTION=$nextAction"
+    Write-Host "NEXT_COMMAND=$nextCommand"
+    Write-Host "NEXT_INSTRUCTION=$nextInstruction"
+}
+
+# ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
 
@@ -730,42 +900,62 @@ function Invoke-Stop {
 }
 
 function Invoke-Unlock {
+    if ($QueueOnly -and $WaitOnly) {
+        Stop-WithError 'Use -QueueOnly or -WaitOnly, not both.'
+    }
+
     Ensure-Adb
-
-    try {
-        Invoke-RestMethod -Uri "$NbiUrl/devices/" -TimeoutSec 3 | Out-Null
-    }
-    catch {
-        Stop-WithError "GenieACS is not reachable at $NbiUrl. Start it with: .\windows\stb.ps1 start"
-    }
-
-    $device = $DeviceId
-    if (-not $device) {
-        Write-Step 'Waiting for the box to check in (up to 2 min)'
-        Write-Host '  If it is already on, power-cycle it: unplug the power plug, wait 5 s, plug it back in.'
-        $device = Wait-ForDevice 120
-        if (-not $device) {
-            Stop-WithError 'No box checked in. Is the stack running and the cable in the LAN port?'
-        }
-    }
-    Write-Ok "Box: $device"
-
-    Write-Step 'Clearing queued tasks that could fault ahead of ours'
-    Clear-Tasks $device
-
-    Write-Step 'Queuing the ADB task'
-    Queue-Adb $device
-
-    Write-Step 'Restarting the ACS so it reloads the task queue'
-    Invoke-Docker @('restart', 'genieacs') | Out-Null
-    Start-Sleep -Seconds 6
 
     $target = "${StbIp}:5555"
 
-    if (Test-TcpPort $StbIp 5555) {
-        Write-Ok 'ADB is already open'
+    if (-not $WaitOnly) {
+        try {
+            Invoke-RestMethod -Uri "$NbiUrl/devices/" -TimeoutSec 3 | Out-Null
+        }
+        catch {
+            Stop-WithError "GenieACS is not reachable at $NbiUrl. Start it with: .\windows\stb.ps1 start"
+        }
+
+        $device = $DeviceId
+        if (-not $device) {
+            Write-Step 'Waiting for the box to check in (up to 2 min)'
+            Write-Host '  If it is already on, power-cycle it: unplug the power plug, wait 5 s, plug it back in.'
+            $device = Wait-ForDevice 120
+            if (-not $device) {
+                Write-Host ''
+                Write-Host 'POWER_CYCLE_NOW=1'
+                Write-Host "NEXT_INSTRUCTION=No box has checked in yet. Unplug the box's power, wait 5 seconds, plug it back in, then run unlock again."
+                Stop-WithError 'No box checked in. Is the stack running and the cable in the LAN port?'
+            }
+        }
+        Write-Ok "Box: $device"
+
+        Write-Step 'Clearing queued tasks that could fault ahead of ours'
+        Clear-Tasks $device
+
+        Write-Step 'Queuing the ADB task'
+        Queue-Adb $device
+
+        Write-Step 'Restarting the ACS so it reloads the task queue'
+        Invoke-Docker @('restart', 'genieacs') | Out-Null
+        Start-Sleep -Seconds 6
+
+        if (Test-TcpPort $StbIp 5555) {
+            Write-Ok 'ADB is already open'
+            Write-Host 'ADB_ALREADY_OPEN=1'
+            Clear-UnlockQueued
+            if ($QueueOnly) { return }
+        }
+        elseif ($QueueOnly) {
+            Set-UnlockQueued
+            Write-Host ''
+            Write-Host 'POWER_CYCLE_NOW=1'
+            Write-Host "NEXT_INSTRUCTION=Unplug the box's power, wait 5 seconds, plug it back in. Then run: .\windows\stb.ps1 unlock -WaitOnly"
+            return
+        }
     }
-    else {
+
+    if (-not (Test-TcpPort $StbIp 5555)) {
         Write-Host ''
         Write-Host '  ------------------------------------------------------------------' -ForegroundColor Yellow
         Write-Host '   COLD-BOOT THE BOX NOW' -ForegroundColor Yellow
@@ -773,8 +963,10 @@ function Invoke-Unlock {
         Write-Host '   plug it back in. The task is applied during boot.' -ForegroundColor Yellow
         Write-Host '  ------------------------------------------------------------------' -ForegroundColor Yellow
         Write-Host ''
+
         Write-Step "Waiting up to ${Wait}s for ADB on $target"
         if (-not (Wait-TcpPort $StbIp 5555 $Wait)) {
+            Write-Host 'POWER_CYCLE_NOW=1'
             Stop-WithError 'ADB did not open. See README.md#troubleshooting (the box may have missed the Inform).'
         }
         Write-Ok 'Port 5555 is open'
@@ -786,6 +978,7 @@ function Invoke-Unlock {
     $model = ((& $script:Adb -s $target shell getprop ro.product.model) -join '').Trim()
     $build = ((& $script:Adb -s $target shell getprop ro.build.display.id) -join '').Trim()
     Write-Ok "ADB connected: $model ($build)"
+    Clear-UnlockQueued
 
     Write-Host ''
     Write-Host "Next:  .\windows\stb.ps1 clean"
@@ -958,6 +1151,7 @@ function Invoke-Cleanup {
 
     Write-Step 'Restoring normal wired networking'
     Restore-NetworkState
+    Clear-UnlockQueued
 
     Write-Host ''
     Write-Ok 'Done. You can unplug the cable and move it back to the router.'
@@ -1133,6 +1327,7 @@ switch ($Action) {
     'connect' { Invoke-Connect }
     'cleanup' { Invoke-Cleanup }
     'doctor'  { Invoke-Doctor }
+    'next'    { Show-Next }
     'help'    { Show-Help }
     default   { Show-Help }
 }

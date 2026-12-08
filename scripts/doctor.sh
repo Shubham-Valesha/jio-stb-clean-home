@@ -1,41 +1,73 @@
 #!/usr/bin/env bash
 # Read-only health check for the whole unlock chain. Safe to run any time.
 #
-#   bash scripts/doctor.sh
+#   bash scripts/doctor.sh            human-readable report
+#   bash scripts/doctor.sh --brief    stable KEY=VALUE lines for an agent
 #
-# Prints PASS / WARN / FAIL for each piece and tells you the next command.
+# Exit code is 0 when nothing failed, 1 otherwise. An agent should follow
+# NEXT_ACTION, not the exit code.
 set -uo pipefail
 source "$(dirname "$0")/lib.sh"
 set +e
 
+BRIEF=0
+case "${1:-}" in
+  --brief) BRIEF=1 ;;
+  -h|--help)
+    awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$0"
+    exit 0 ;;
+  "") ;;
+  *) die "Unknown argument: $1 (use --brief)" ;;
+esac
+
 PASS=0; WARN=0; FAIL=0
-pass() { printf '  \033[1;32mPASS\033[0m  %s\n' "$*"; PASS=$((PASS + 1)); }
-warn() { printf '  \033[1;33mWARN\033[0m  %s\n' "$*"; WARN=$((WARN + 1)); }
-fail() { printf '  \033[1;31mFAIL\033[0m  %s\n' "$*"; FAIL=$((FAIL + 1)); }
+ROWS=()
+record() { ROWS+=("$1|$2"); }
+pass() { PASS=$((PASS+1)); record PASS "$1"; [ "$BRIEF" -eq 0 ] && printf '  \033[1;32mPASS\033[0m  %s\n' "$1"; return 0; }
+warn() { WARN=$((WARN+1)); record WARN "$1"; [ "$BRIEF" -eq 0 ] && printf '  \033[1;33mWARN\033[0m  %s\n' "$1"; return 0; }
+fail() { FAIL=$((FAIL+1)); record FAIL "$1"; [ "$BRIEF" -eq 0 ] && printf '  \033[1;31mFAIL\033[0m  %s\n' "$1"; return 0; }
+section() { [ "$BRIEF" -eq 0 ] && { echo; echo "$1"; }; }
 
-echo
-echo "Jio STB doctor"
-echo "=============="
-
-echo
-echo "Tools"
-for c in docker adb python3 curl nmcli; do
-  if command -v "$c" >/dev/null 2>&1; then pass "$c"; else fail "$c missing"; fi
-done
-if docker compose version >/dev/null 2>&1; then pass "docker compose"; else fail "docker compose plugin missing"; fi
-PY="$(py_bin)"
-if "$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1; then
-  pass "pycryptodome ($PY)"
-else
-  fail "pycryptodome missing for $PY"
+if [ "$BRIEF" -eq 0 ]; then
+  echo
+  echo "Jio STB doctor"
+  echo "=============="
 fi
 
-echo
-echo "Docker"
+# ---------------------------------------------------------------------------
+# Tools
+# ---------------------------------------------------------------------------
+section "Tools"
+
+HAVE_DOCKER=no; command -v docker >/dev/null 2>&1 && HAVE_DOCKER=yes
+HAVE_ADB=no;    command -v adb >/dev/null 2>&1 && HAVE_ADB=yes
+HAVE_CURL=no;   command -v curl >/dev/null 2>&1 && HAVE_CURL=yes
+HAVE_NMCLI=no;  command -v nmcli >/dev/null 2>&1 && HAVE_NMCLI=yes
+HAVE_COMPOSE=no; docker compose version >/dev/null 2>&1 && HAVE_COMPOSE=yes
+PY="$(py_bin)"
+HAVE_PYCRYPTO=no; "$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 && HAVE_PYCRYPTO=yes
+
+[ "$HAVE_DOCKER" = yes ] && pass "docker" || fail "docker missing"
+[ "$HAVE_ADB" = yes ] && pass "adb" || fail "adb missing"
+[ "$HAVE_CURL" = yes ] && pass "curl" || fail "curl missing"
+[ "$HAVE_NMCLI" = yes ] && pass "nmcli" || fail "nmcli missing"
+[ "$HAVE_COMPOSE" = yes ] && pass "docker compose" || fail "docker compose plugin missing"
+[ "$HAVE_PYCRYPTO" = yes ] && pass "pycryptodome ($PY)" || fail "pycryptodome missing for $PY"
+
+# ---------------------------------------------------------------------------
+# Docker
+# ---------------------------------------------------------------------------
+section "Docker"
+
+DOCKER_UP=no
+GENIEACS_UP=no
+MONGO_UP=no
 if docker info >/dev/null 2>&1; then
+  DOCKER_UP=yes
   pass "daemon reachable"
   for name in genieacs genieacs-mongo; do
     if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$name"; then
+      [ "$name" = genieacs ] && GENIEACS_UP=yes || MONGO_UP=yes
       pass "container $name running"
     else
       warn "container $name not running"
@@ -45,17 +77,27 @@ else
   warn "daemon not reachable without sudo (or Docker is stopped)"
 fi
 
-echo
-echo "Direct cable"
+# ---------------------------------------------------------------------------
+# Direct cable
+# ---------------------------------------------------------------------------
+section "Direct cable"
+
 IFACE="${IFACE:-$(wired_iface)}"
+LAB_ADDRESS=missing
+PROFILE=missing
+DEFAULT_ROUTE=no
+UFW_RULE=missing
+
 if [ -n "$IFACE" ]; then
   pass "wired interface $IFACE"
   if has_address "$IFACE" "$LAPTOP_IP"; then
+    LAB_ADDRESS=present
     pass "$LAPTOP_IP/24 on $IFACE"
   else
-    warn "$IFACE does not have $LAPTOP_IP/24 (run setup-laptop.sh)"
+    warn "$IFACE does not have $LAPTOP_IP/24 (run setup)"
   fi
   if carries_default_route "$IFACE"; then
+    DEFAULT_ROUTE=yes
     warn "$IFACE carries your default route - run the image pull before switching"
   fi
 else
@@ -63,74 +105,185 @@ else
 fi
 
 if nmcli -t -f NAME connection show 2>/dev/null | grep -qxF "$DIRECT_CON"; then
+  PROFILE=present
   pass "profile $DIRECT_CON exists"
 else
-  warn "profile $DIRECT_CON missing (run setup-laptop.sh)"
+  warn "profile $DIRECT_CON missing (run setup)"
 fi
 
 if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
   if [ -n "$IFACE" ] && ufw status 2>/dev/null | grep -q "on $IFACE"; then
+    UFW_RULE=present
     pass "ufw allows $IFACE"
   else
     warn "ufw is active and has no rule for $IFACE"
   fi
 else
+  UFW_RULE=inactive
   pass "ufw inactive or not installed"
 fi
 
-echo
-echo "Local server"
-if curl -s -o /dev/null --max-time 2 -w '' "$NBI_URL/devices/" 2>/dev/null; then
-  pass "NBI reachable at $NBI_URL"
-else
-  warn "NBI not reachable (run start-acs.sh)"
-fi
-if ss -ltn 2>/dev/null | grep -q ':8443'; then pass "TLS front-end on :8443"; else warn "TLS front-end not listening"; fi
-if ss -lun 2>/dev/null | grep -q ':67 '; then pass "DHCP on :67"; else warn "DHCP helper not listening"; fi
-if pgrep -f eth_server.py >/dev/null 2>&1; then pass "eth_server.py running"; else warn "eth_server.py not running"; fi
+# ---------------------------------------------------------------------------
+# Local server
+# ---------------------------------------------------------------------------
+section "Local server"
 
-echo
-echo "Box"
+NBI=down;  curl -s -o /dev/null --max-time 2 "$NBI_URL/devices/" 2>/dev/null && NBI=up
+TLS=down;  ss -ltn 2>/dev/null | grep -q ':8443' && TLS=up
+DHCP=down; ss -lun 2>/dev/null | grep -q ':67 ' && DHCP=up
+HELPER=down; pgrep -f eth_server.py >/dev/null 2>&1 && HELPER=up
+
+[ "$NBI" = up ] && pass "NBI reachable at $NBI_URL" || warn "NBI not reachable (run start)"
+[ "$TLS" = up ] && pass "TLS front-end on :8443" || warn "TLS front-end not listening"
+[ "$DHCP" = up ] && pass "DHCP on :67" || warn "DHCP helper not listening"
+[ "$HELPER" = up ] && pass "eth_server.py running" || warn "eth_server.py not running"
+
+# ---------------------------------------------------------------------------
+# Box
+# ---------------------------------------------------------------------------
+section "Box"
+
+BOX_REACHABLE=no
+ADB_PORT=closed
+ADB_DEVICE=no
+MODEL=""
+CLEAN_HOME=no
+
+# `unlock --queue` leaves a timestamp here; the task only runs at the next boot.
+UNLOCK_QUEUED=no
+if [ -f "$STATE_DIR/unlock-queued" ]; then
+  queued_at="$(cat "$STATE_DIR/unlock-queued" 2>/dev/null || echo 0)"
+  case "$queued_at" in
+    ''|*[!0-9]*) queued_at=0 ;;
+  esac
+  if [ $(( $(date +%s) - queued_at )) -lt 3600 ]; then
+    UNLOCK_QUEUED=yes
+    pass "ADB task is queued, waiting for the box to boot"
+  else
+    rm -f "$STATE_DIR/unlock-queued"
+  fi
+fi
+
 if ping -c 1 -W 1 "$STB_IP" >/dev/null 2>&1; then
+  BOX_REACHABLE=yes
   pass "$STB_IP answers ping"
   if wait_for_port "$STB_IP" 5555 1; then
+    ADB_PORT=open
     pass "ADB port 5555 open"
   else
-    warn "ADB port 5555 closed (run unlock-adb.sh)"
+    warn "ADB port 5555 closed (run unlock)"
   fi
 else
   warn "$STB_IP not reachable (cable plugged in? box power-cycled?)"
 fi
 
-if command -v adb >/dev/null 2>&1; then
-  if adb devices 2>/dev/null | grep -q "device$"; then
-    pass "adb has an authorised device"
+if [ "$HAVE_ADB" = yes ]; then
+  TARGET="$STB_IP:5555"
+  state="$(adb devices 2>/dev/null | awk -v t="$TARGET" '$1==t {print $2; exit}')"
+  if [ "$state" = "device" ]; then
+    ADB_DEVICE=yes
+    pass "adb has an authorised device at $TARGET"
+    MODEL="$(adb -s "$TARGET" shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
+    build="$(adb -s "$TARGET" shell ro.build.display.id 2>/dev/null | tr -d '\r')"
+    [ -n "$MODEL" ] && pass "model $MODEL ($build)"
+    if adb -s "$TARGET" shell pm path com.gathin.tvhome >/dev/null 2>&1; then
+      home="$(adb -s "$TARGET" shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' 2>/dev/null | tail -1 | tr -d '\r')"
+      if printf '%s' "$home" | grep -q 'com.gathin.tvhome'; then
+        CLEAN_HOME=yes
+        pass "clean home is the default launcher"
+      else
+        warn "CleanYourTV installed but not the default home"
+      fi
+    else
+      warn "clean home not installed yet (run clean)"
+    fi
+  elif [ -n "$state" ]; then
+    warn "adb sees $TARGET as '$state' (accept the prompt on the TV)"
+    ADB_DEVICE="$state"
   else
-    warn "adb has no authorised device"
+    warn "adb has no transport to $TARGET"
   fi
+fi
+
+# ---------------------------------------------------------------------------
+# Next action
+# ---------------------------------------------------------------------------
+NEXT_ACTION=""; NEXT_COMMAND=""; NEXT_INSTRUCTION=""
+
+if [ -z "$IFACE" ]; then
+  NEXT_ACTION=adapter
+  NEXT_INSTRUCTION="Plug an Ethernet cable or USB adapter into the laptop, then plug the other end into the box's LAN port."
+elif [ "$HAVE_DOCKER" = no ] || [ "$HAVE_ADB" = no ] || [ "$HAVE_COMPOSE" = no ] || [ "$HAVE_PYCRYPTO" = no ]; then
+  NEXT_ACTION=setup
+  NEXT_COMMAND="sudo bash scripts/stb.sh setup"
+  NEXT_INSTRUCTION="Install the missing tools and set up the direct cable."
+elif [ "$LAB_ADDRESS" = missing ] || [ "$PROFILE" = missing ] || { [ "$UFW_RULE" = missing ]; }; then
+  NEXT_ACTION=setup
+  NEXT_COMMAND="sudo bash scripts/stb.sh setup"
+  NEXT_INSTRUCTION="Prepare the laptop: Docker images, firewall, and 192.168.10.1 on the cable port."
+elif [ "$NBI" = down ]; then
+  NEXT_ACTION=start
+  NEXT_COMMAND="sudo bash scripts/stb.sh start"
+  NEXT_INSTRUCTION="Start the local ACS server."
+elif [ "$BOX_REACHABLE" = no ]; then
+  NEXT_ACTION=power_cycle
+  NEXT_INSTRUCTION="Make sure the cable is in the box's LAN port, then unplug the box's power, wait 5 seconds, and plug it back in."
+elif [ "$ADB_PORT" = closed ] && [ "$UNLOCK_QUEUED" = yes ]; then
+  NEXT_ACTION=unlock_wait
+  NEXT_COMMAND="bash scripts/stb.sh unlock --wait-only"
+  NEXT_INSTRUCTION="The ADB task is queued. Cold-boot the box now: unplug its power, wait 5 seconds, plug it back in. Then run the wait step."
+elif [ "$ADB_PORT" = closed ]; then
+  NEXT_ACTION=unlock
+  NEXT_COMMAND="bash scripts/stb.sh unlock --queue"
+  NEXT_INSTRUCTION="Queue the ADB task and reboot the box when asked."
+elif [ "$ADB_DEVICE" = no ] || [ "$ADB_DEVICE" = offline ] || [ "$ADB_DEVICE" = unauthorized ]; then
+  NEXT_ACTION=accept_adb
+  NEXT_INSTRUCTION="On the TV, tick 'Always allow' and press Allow with the remote."
+elif [ "$CLEAN_HOME" = no ]; then
+  NEXT_ACTION=clean
+  NEXT_COMMAND="bash scripts/stb.sh clean 192.168.10.2:5555"
+  NEXT_INSTRUCTION="Install the clean home and disable ads, telemetry and OTA."
+else
+  NEXT_ACTION=done
+  NEXT_INSTRUCTION="The box is already cleaned. Nothing else to do."
+fi
+
+# ---------------------------------------------------------------------------
+# Output
+# ---------------------------------------------------------------------------
+if [ "$BRIEF" -eq 1 ]; then
+  printf 'PLATFORM=linux\n'
+  for row in "${ROWS[@]}"; do
+    printf 'CHECK %s %s\n' "${row%%|*}" "${row#*|}"
+  done
+  printf 'SUMMARY pass=%d warn=%d fail=%d\n' "$PASS" "$WARN" "$FAIL"
+  printf 'IFACE=%s\n' "$IFACE"
+  printf 'LAB_ADDRESS=%s\n' "$LAB_ADDRESS"
+  printf 'PROFILE=%s\n' "$PROFILE"
+  printf 'DEFAULT_ROUTE=%s\n' "$DEFAULT_ROUTE"
+  printf 'DOCKER=%s\n' "$( [ "$DOCKER_UP" = yes ] && echo up || echo down )"
+  printf 'NBI=%s\n' "$NBI"
+  printf 'BOX_REACHABLE=%s\n' "$BOX_REACHABLE"
+  printf 'ADB_PORT=%s\n' "$ADB_PORT"
+  printf 'ADB_DEVICE=%s\n' "$ADB_DEVICE"
+  printf 'UNLOCK_QUEUED=%s\n' "$UNLOCK_QUEUED"
+  printf 'MODEL=%s\n' "${MODEL:-unknown}"
+  printf 'CLEAN_HOME=%s\n' "$CLEAN_HOME"
+  printf 'NEXT_ACTION=%s\n' "$NEXT_ACTION"
+  printf 'NEXT_COMMAND=%s\n' "$NEXT_COMMAND"
+  printf 'NEXT_INSTRUCTION=%s\n' "$NEXT_INSTRUCTION"
+  [ "$FAIL" -eq 0 ] && exit 0 || exit 1
 fi
 
 echo
 echo "----------------------------------------------"
 printf '  %d pass, %d warn, %d fail\n' "$PASS" "$WARN" "$FAIL"
 echo
-
 echo "Next step"
-if ! command -v docker >/dev/null 2>&1 || ! command -v adb >/dev/null 2>&1; then
-  echo "  sudo bash scripts/setup-laptop.sh"
-elif ! has_address "${IFACE:-none}" "$LAPTOP_IP"; then
-  echo "  sudo bash scripts/setup-laptop.sh"
-elif ! curl -s -o /dev/null --max-time 2 "$NBI_URL/devices/" 2>/dev/null; then
-  echo "  sudo bash scripts/start-acs.sh"
-elif ! ping -c 1 -W 1 "$STB_IP" >/dev/null 2>&1; then
-  echo "  plug the cable into the box's LAN port, then power-cycle the box"
-elif ! wait_for_port "$STB_IP" 5555 1; then
-  echo "  bash scripts/unlock-adb.sh"
-elif adb devices 2>/dev/null | grep -q "device$"; then
-  echo "  bash scripts/jio-clean-home.sh $STB_IP:5555"
-else
-  echo "  adb connect $STB_IP:5555   (accept the prompt on the TV)"
-fi
+case "$NEXT_ACTION" in
+  setup|start|unlock|clean) echo "  $NEXT_COMMAND" ;;
+  *) echo "  $NEXT_INSTRUCTION" ;;
+esac
 echo
 
 [ "$FAIL" -eq 0 ] && exit 0 || exit 1

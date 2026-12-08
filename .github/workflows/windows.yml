@@ -72,6 +72,25 @@ jobs:
           # doctor exits 1 when it finds problems (expected on a runner).
           exit 0
 
+      - name: Next action
+        shell: pwsh
+        run: |
+          $out = pwsh -NoProfile -File ./windows/stb.ps1 next 2>&1 | Out-String
+          $out
+          if ($out -notmatch 'PLATFORM=windows') { Write-Error 'next: wrong platform'; exit 1 }
+          if ($out -notmatch 'NEXT_ACTION=\w+') { Write-Error 'next: no NEXT_ACTION'; exit 1 }
+          if ($out -notmatch 'NEXT_INSTRUCTION=') { Write-Error 'next: no NEXT_INSTRUCTION'; exit 1 }
+          if ($out -notmatch 'UNLOCK_QUEUED=no') { Write-Error 'next: queued marker should be absent'; exit 1 }
+
+          # A queued task must be visible to `next`.
+          New-Item -ItemType Directory -Force -Path .state | Out-Null
+          (Get-Date).ToUniversalTime().ToString('o') | Set-Content -Path .state/unlock-queued -Encoding ascii
+          $out = pwsh -NoProfile -File ./windows/stb.ps1 next 2>&1 | Out-String
+          $out
+          if ($out -notmatch 'UNLOCK_QUEUED=yes') { Write-Error 'next: queued marker not reported'; exit 1 }
+          Remove-Item -Path .state/unlock-queued -Force
+          exit 0
+
       - name: GenieACS queue logic
         shell: pwsh
         run: |
