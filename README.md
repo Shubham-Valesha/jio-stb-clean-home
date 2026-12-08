@@ -6,9 +6,10 @@ laptop, one LAN cable, and [opencode](https://opencode.ai).
 No root on the box. No firmware flashing. Every streaming app keeps working.
 Everything is reversible with one script.
 
-![The clean home screen on a Jio STB](docs/img/clean-home.png)
+![Stock Jio launcher vs the clean home screen](docs/img/before-after.png)
 
-*The result: CleanYourTV as the home screen, no Jio launcher, no promo carousel.*
+*Left: the stock Jio launcher with its promo carousel. Right: CleanYourTV after
+the cleanup — no Jio launcher, no ads.*
 
 ---
 
