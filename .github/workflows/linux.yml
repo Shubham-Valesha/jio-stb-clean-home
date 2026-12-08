@@ -6,12 +6,14 @@ on:
       - 'scripts/**'
       - 'AGENTS.md'
       - 'README.md'
+      - 'llms.txt'
       - '.github/workflows/linux.yml'
   pull_request:
     paths:
       - 'scripts/**'
       - 'AGENTS.md'
       - 'README.md'
+      - 'llms.txt'
       - '.github/workflows/linux.yml'
   workflow_dispatch:
 
@@ -98,3 +100,24 @@ jobs:
       - name: Docs links
         shell: bash
         run: python3 scripts/check-docs.py
+
+      - name: Agent entry points
+        shell: bash
+        run: |
+          # The agent may start from a pasted URL, so the bootstrap must be
+          # discoverable and consistent in every entry file.
+          test -f llms.txt
+          grep -q 'AGENTS.md' llms.txt
+          grep -q 'scripts/stb.sh next' llms.txt
+          grep -q 'stb.ps1 next' llms.txt
+
+          for f in README.md AGENTS.md llms.txt; do
+            grep -q 'github.com/Shubham-Valesha/jio-stb-clean-home' "$f" \
+              || { echo "$f is missing the clone URL"; exit 1; }
+          done
+
+          # The agent must be told how to get the code from a bare link.
+          grep -q 'git clone https://github.com/Shubham-Valesha/jio-stb-clean-home' AGENTS.md
+          grep -q 'archive/refs/heads/main.zip' AGENTS.md
+          grep -q '## Step 0' AGENTS.md
+          grep -q '## How to use this' README.md

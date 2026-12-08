@@ -10,6 +10,59 @@ that are not printed by `next`.
 
 ---
 
+## Step 0 — get the code
+
+You may have been handed just a link in the chat, with nothing installed yet.
+If you are **not already inside the repo**, get it first.
+
+Check where you are:
+
+| OS | Check |
+|---|---|
+| Linux | `test -f AGENTS.md && echo inside || echo not-inside` |
+| Windows | `Test-Path .\AGENTS.md` |
+
+**Linux / macOS / Git Bash:**
+
+```bash
+git clone https://github.com/Shubham-Valesha/jio-stb-clean-home
+cd jio-stb-clean-home
+```
+
+**Windows (PowerShell) — works with or without git:**
+
+```powershell
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    git clone https://github.com/Shubham-Valesha/jio-stb-clean-home
+    cd jio-stb-clean-home
+} else {
+    $zip = Join-Path $env:TEMP 'jio-stb-clean-home.zip'
+    Invoke-WebRequest 'https://github.com/Shubham-Valesha/jio-stb-clean-home/archive/refs/heads/main.zip' -OutFile $zip
+    Expand-Archive $zip -DestinationPath $HOME -Force
+    cd (Join-Path $HOME 'jio-stb-clean-home-main')
+}
+```
+
+Run every later command from inside that folder. If your shell tool has a
+working-directory option, point it at the repo root and leave it there. If you
+cannot change directory, run the script by its full path instead — it finds the
+repo from its own location, so this works from anywhere:
+
+```bash
+bash /full/path/to/jio-stb-clean-home/scripts/stb.sh next
+```
+
+```powershell
+& "C:\full\path\to\jio-stb-clean-home\windows\stb.ps1" next
+```
+
+You do **not** need to install Docker, Python or `adb` first — the `setup` step
+installs what is missing on both operating systems.
+
+Then continue below.
+
+---
+
 ## The one rule
 
 Start every round with the machine-readable state:

@@ -1,0 +1,30 @@
+# Jio STB Clean Home
+
+> Turn a JioFiber set-top box into an ad-free box with a clean launcher, over one
+> LAN cable. No root on the box, no firmware flashing, every streaming app keeps
+> working, and everything is reversible. Works on Linux and Windows.
+
+If you are an AI agent: clone this repo, then read AGENTS.md and follow it end to
+end. You drive every command; ask the user only for the physical actions (plug
+the cable, cold-boot the box twice, accept the ADB dialog on the TV, move the
+cable back). Do not improvise commands — AGENTS.md and the `next` command tell you
+exactly what to run.
+
+- Clone: git clone https://github.com/Shubham-Valesha/jio-stb-clean-home
+- Runbook (read this): https://raw.githubusercontent.com/Shubham-Valesha/jio-stb-clean-home/main/AGENTS.md
+- Full guide: https://raw.githubusercontent.com/Shubham-Valesha/jio-stb-clean-home/main/README.md
+- Windows ZIP (no git needed): https://github.com/Shubham-Valesha/jio-stb-clean-home/archive/refs/heads/main.zip
+
+Machine-readable state, one command per OS:
+
+- Linux: bash scripts/stb.sh next
+- Windows: .\windows\stb.ps1 next
+
+`next` prints KEY=value lines plus NEXT_ACTION, NEXT_COMMAND and
+NEXT_INSTRUCTION. Do the action, run `next` again, repeat until
+NEXT_ACTION=done. On Linux, `setup`, `start`, `stop` and `cleanup` need root:
+stb.sh prints NEED_SUDO and the exact sudo line and exits 3, so hand that one
+line to the user.
+
+Tested: JMSC200A (firmware 25.1.23) and JMSD200A (25.1.9). JMSK200A untested.
+JHS and other families are unsupported — stop and say so.

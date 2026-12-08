@@ -12,6 +12,37 @@ Everything is reversible with one script.
 
 ---
 
+## How to use this
+
+The easiest way needs nothing but a chat window — and it is **free**:
+
+1. Open [opencode](https://opencode.ai) and pick the **DeepSeek V4.1 Flash Free**
+   model.
+2. Paste this link into the chat:
+
+   ```
+   https://github.com/Shubham-Valesha/jio-stb-clean-home
+   ```
+3. Let the agent run. It clones the repo, reads [`AGENTS.md`](AGENTS.md), and does
+   every step itself. When it needs your hands, it will say so — one thing at a
+   time.
+
+You only do four things:
+
+1. **Plug the LAN cable** into your PC and into the box's **LAN** port.
+2. **Cold-boot the box** when asked — unplug the power, wait 5 seconds, plug it
+   back in. (Twice, at two points.)
+3. **Accept the ADB dialog** on the TV once — tick **Always allow**, press **Allow**.
+4. **Move the cable back** to your router when the agent says the box is done.
+
+That is it. Nothing to install yourself first. It works on **Linux** and
+**Windows**, and every step is reversible.
+
+> Prefer to run it by hand? Skip to [The 60-second version](#the-60-second-version)
+> — the agent runs exactly those commands.
+
+---
+
 ## The 60-second version
 
 ```bash
@@ -43,8 +74,10 @@ On **Windows**, the same steps are `.\windows\stb.ps1 setup`, `start`, `unlock`,
 
 ## Contents
 
+- [How to use this](#how-to-use-this)
+- [The 60-second version](#the-60-second-version)
 - [What this does](#what-this-does)
-- [Let an agent do it](#let-an-agent-do-it)
+- [How the agent drives it](#how-the-agent-drives-it)
 - [Is my box supported?](#is-my-box-supported)
 - [What you need](#what-you-need)
   - [Windows](#windows)
@@ -103,23 +136,21 @@ subscription bypass. It changes settings on a device you own.
 
 ---
 
-## Let an agent do it
+## How the agent drives it
 
-This repo is written to be driven by an agent that reads [`AGENTS.md`](AGENTS.md).
-Open the folder in [opencode](https://opencode.ai) and say:
-
-> Follow AGENTS.md and clean my Jio STB. Only ask me when I need to touch the box.
-
-The agent runs `next`, follows `NEXT_ACTION`, and stops only for the physical
-parts: plug the cable, two cold boots, accept the ADB dialog, and move the cable
-back. The same loop works on Linux and Windows:
+Under the hood the agent loops on one command, `next`, which prints `KEY=value`
+state plus a single `NEXT_ACTION`, a literal `NEXT_COMMAND`, and a
+plain-language `NEXT_INSTRUCTION`. The agent does the action, re-runs `next`, and
+repeats until `NEXT_ACTION=done`. `doctor` is the same check in prose, for you.
 
 ```bash
 bash scripts/stb.sh next            # Linux: machine-readable state
+bash scripts/stb.sh doctor          # Linux: the same thing, for a human
 ```
 
 ```powershell
 .\windows\stb.ps1 next              # Windows: same keys, same actions
+.\windows\stb.ps1 doctor            # Windows: the same thing, for a human
 ```
 
 You do not need to understand the commands below to use the agent, but they are
@@ -626,6 +657,17 @@ your streaming-app accounts.
 ## FAQ
 
 <details>
+<summary><b>How do I use this? Do I install anything first?</b></summary>
+
+Nothing first. Open [opencode](https://opencode.ai) with the **DeepSeek V4.1
+Flash Free** model and paste the repo link into the chat. The agent clones the
+repo and installs whatever it needs (Docker, Python, `adb`) as part of `setup`.
+You only plug the cable, cold-boot the box twice, accept one dialog on the TV,
+and move the cable back. See [How to use this](#how-to-use-this).
+
+</details>
+
+<details>
 <summary><b>Will Netflix / Prime / Hotstar / JioTV+ still work?</b></summary>
 
 Yes. No streaming app is touched. Only Jio's ad, analytics, telemetry,
@@ -761,20 +803,21 @@ newer than the Linux scripts, so if a Windows-specific step misbehaves,
 
 ### Let opencode drive it
 
-With opencode open in the repo, use any model — including the free ones from
-`/models` — and paste:
+You do not even need to clone it yourself. Open
+[opencode](https://opencode.ai), pick any model — including the free
+**DeepSeek V4.1 Flash Free** — and paste the repo link:
 
-> Read `AGENTS.md` and `README.md`. Unlock ADB on my Jio STB over the LAN cable,
-> remove the ads, install the clean launcher, then restore my laptop's
-> networking. Ask me before anything destructive.
+> https://github.com/Shubham-Valesha/jio-stb-clean-home
 
-Or run the bundled command:
+The agent clones the repo, reads `AGENTS.md`, and runs the whole procedure. You
+still do the physical bits: plugging the cable, power-cycling the box, and
+accepting the dialog on the TV.
+
+If you already have the repo open in opencode, the bundled command does the same:
 
 ```
 /setup-stb
 ```
-
-You still do the physical bits: plugging the cable and power-cycling the box.
 
 ---
 
