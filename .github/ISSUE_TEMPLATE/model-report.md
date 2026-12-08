@@ -34,5 +34,5 @@ LAN IPs.** The model and firmware strings are enough.
 Paste the relevant lines only. Remove serials, MACs, IPs and Wi-Fi names first.
   vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/eth_server.log
   vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/tls/pass_front.log
-  bash scripts/doctor.sh
+  bash scripts/stb.sh doctor
 -->
