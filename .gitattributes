@@ -1,0 +1,11 @@
+# Keep shell/Python scripts LF, and Windows entry points CRLF, regardless of
+# the user's core.autocrlf setting.
+*.sh   text eol=lf
+*.py   text eol=lf
+*.ps1  text eol=crlf
+*.cmd  text eol=crlf
+
+# Images are binary.
+*.png  binary
+*.gif  binary
+*.apk  binary
