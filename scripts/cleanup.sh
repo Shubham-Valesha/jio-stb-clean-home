@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Full teardown: stop the stack and give the laptop's wired port back to normal.
+#
+#   sudo bash scripts/cleanup.sh
+set -euo pipefail
+source "$(dirname "$0")/lib.sh"
+require_root
+
+info "Stopping helper and containers"
+pkill -f pass_front.py 2>/dev/null || true
+pkill -f eth_server.py  2>/dev/null || true
+read -r -a DOCKER <<<"$(docker_cmd)"
+"${DOCKER[@]}" compose -f "$COMPOSE_FILE" down 2>/dev/null || true
+
+info "Removing the temporary firewall rule"
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+  IFACE="$(wired_iface || true)"
+  [ -n "$IFACE" ] && ufw delete allow in on "$IFACE" >/dev/null 2>&1 || true
+fi
+
+info "Restoring normal wired networking"
+IFACE="${IFACE:-$(wired_iface || true)}"
+PREV="$(cat "$STATE_DIR/previous-conn" 2>/dev/null || true)"
+if nmcli -t -f NAME connection show | grep -qxF "$DIRECT_CON"; then
+  nmcli connection delete "$DIRECT_CON" >/dev/null 2>&1 || true
+fi
+if [ -n "$PREV" ] && nmcli -t -f NAME connection show | grep -qxF "$PREV"; then
+  nmcli connection up "$PREV" >/dev/null 2>&1 || true
+  ok "Re-activated '$PREV'"
+elif [ -n "$IFACE" ]; then
+  nmcli device connect "$IFACE" >/dev/null 2>&1 || true
+  ok "Asked NetworkManager to reconnect $IFACE"
+fi
+
+rm -f "$STATE_DIR/previous-conn"
+echo
+echo "Done. You can unplug the cable and move it back to the router."
