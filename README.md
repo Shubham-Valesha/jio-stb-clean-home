@@ -43,6 +43,7 @@ when a step misbehaves.
 - [What this does](#what-this-does)
 - [Is my box supported?](#is-my-box-supported)
 - [What you need](#what-you-need)
+  - [Windows and macOS](#windows-and-macos)
 - [Step by step](#step-by-step)
   - [1. Prepare the laptop](#step-1-prepare-the-laptop)
   - [2. Start the local server](#step-2-start-the-local-server)
@@ -131,7 +132,8 @@ to stay clean.
 - [ ] The box, its **12 V power adapter**, and its **remote**.
 - [ ] ~15 minutes, and **two power cycles**.
 
-Windows and macOS are not supported by these scripts (the DHCP/DNS helper is Linux).
+Windows and macOS are not supported by these scripts — see
+[Windows and macOS](#windows-and-macos) below for the options.
 
 ### Before you start
 
@@ -147,6 +149,32 @@ If something is missing, the setup script installs it.
 > **Never run the setup with the cable plugged into your router.** It puts a
 > static address on that port. The script only creates and edits its own profile,
 > but the cable must go to the box.
+
+### Windows and macOS
+
+The scripts here are Linux-only: they use NetworkManager, `ufw` and `ip`. The
+unlock itself is not Linux-specific, so you have three options, easiest first.
+
+1. **Boot a Linux live USB** on the Windows laptop. Nothing to install, the
+   scripts run as written, and you reboot back into Windows afterwards. This is
+   what I would do.
+2. **Native Windows**, using the Windows path in the
+   [upstream guide](https://github.com/ramneet4002/STB-Comprehensive-Guide):
+   Docker Desktop with Linux containers, Python 3 + `pip install pycryptodome`,
+   `netsh` for the static address and firewall, and Git Bash for the shell
+   scripts. It works, but it is untested by this project. One gotcha: queue
+   **only** `USBDebugging` and restart the `genieacs` container afterwards — the
+   upstream task injector also queues parameters that `JMSD200A` rejects with
+   `9007`, which stalls the queue.
+3. **A Raspberry Pi** on the cable, if you have one. Same requirements as the
+   laptop: Docker and a static `192.168.10.1/24` on its Ethernet port.
+
+**WSL2 alone is not enough.** Its default NAT network cannot serve DHCP or DNS
+to the box over the physical link. Windows 11 mirrored networking can, but it is
+fiddly; the live USB is simpler.
+
+**macOS** is the same story: Docker and the Python helpers run, but the network
+setup is manual (`networksetup`) and the scripts assume Linux.
 
 ---
 
