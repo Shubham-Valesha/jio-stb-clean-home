@@ -31,7 +31,7 @@ jobs:
             echo "  ok $f"
           done
           python3 -m py_compile scripts/acs.py scripts/check-docs.py
-          'python: OK'
+          echo 'python: OK'
 
       - name: shellcheck (errors only)
         shell: bash
@@ -39,7 +39,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck
           shellcheck -x -S error scripts/*.sh
-          'shellcheck: OK'
+          echo 'shellcheck: OK'
 
       - name: Entry points
         shell: bash
