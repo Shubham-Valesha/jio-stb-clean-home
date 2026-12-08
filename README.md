@@ -6,9 +6,9 @@ one laptop, one LAN cable, and about 15 minutes.
 No root on the box. No firmware flashing. Every streaming app keeps working.
 Everything is reversible with one script.
 
-![Stock Jio launcher vs the clean home screen](docs/img/before-after.png)
+![The flow: stock Jio launcher, three steps, clean home](docs/img/flow.gif)
 
-*Left: the stock Jio launcher and its promo carousel. Right: CleanYourTV after the cleanup.*
+*An explainer built from screenshots of two real boxes — not a screen recording.*
 
 ---
 
@@ -79,6 +79,10 @@ system, so the restore script can bring it back.
 
 **What it does not do:** no root, no firmware, no bootloader, no DRM, no
 subscription bypass. It changes settings on a device you own.
+
+![Before and after](docs/img/before-after.png)
+
+*Left: the stock Jio launcher and its promo carousel. Right: CleanYourTV after the cleanup.*
 
 ### How it works
 
