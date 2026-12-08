@@ -78,3 +78,12 @@ jobs:
           pwsh -NoProfile -File ./windows/tests/queue-test.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
           exit 0
+
+      - name: Queue logic under Windows PowerShell 5.1
+        shell: pwsh
+        run: |
+          # stb.cmd launches powershell.exe (5.1), so the queue logic must work
+          # there too, not just in PowerShell 7.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./windows/tests/queue-test.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          exit 0
