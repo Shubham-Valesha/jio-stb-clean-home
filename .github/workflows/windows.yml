@@ -41,9 +41,10 @@ jobs:
       - name: Help runs and exits 0
         shell: pwsh
         run: |
-          $out = & ./windows/stb.ps1 help 2>&1 | Out-String
+          $out = pwsh -NoProfile -File ./windows/stb.ps1 help 2>&1 | Out-String
+          $code = $LASTEXITCODE
           $out
-          if ($LASTEXITCODE -ne 0) { Write-Error "help exited $LASTEXITCODE"; exit 1 }
+          if ($code -ne 0) { Write-Error "help exited $code"; exit 1 }
           if ($out -notmatch 'setup') { Write-Error 'help text is missing the actions'; exit 1 }
 
       - name: Line endings
@@ -59,7 +60,7 @@ jobs:
           # A runner has no Docker Desktop and maybe no physical NIC, so failures
           # are expected. What matters is that doctor runs to the summary instead
           # of crashing, and does not claim "not Windows".
-          $out = & ./windows/stb.ps1 doctor 2>&1 | Out-String
+          $out = pwsh -NoProfile -File ./windows/stb.ps1 doctor 2>&1 | Out-String
           $code = $LASTEXITCODE
           $out
           if ($code -eq 2) { Write-Error 'doctor thinks this is not Windows'; exit 1 }
@@ -72,5 +73,5 @@ jobs:
       - name: GenieACS queue logic
         shell: pwsh
         run: |
-          ./windows/tests/queue-test.ps1
+          pwsh -NoProfile -File ./windows/tests/queue-test.ps1
           if ($LASTEXITCODE -ne 0) { exit 1 }
