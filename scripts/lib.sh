@@ -65,6 +65,20 @@ usage_block() {
   awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$1"
 }
 
+# Pick a Python that can actually import pycryptodome. Users with mise, pyenv or
+# asdf often have a `python3` shim that cannot see the system packages.
+py_bin() {
+  if /usr/bin/python3 -c 'import Crypto.Cipher.AES' >/dev/null 2>&1; then
+    printf '/usr/bin/python3\n'
+  elif python3 -c 'import Crypto.Cipher.AES' >/dev/null 2>&1; then
+    printf 'python3\n'
+  elif [ -x /usr/bin/python3 ]; then
+    printf '/usr/bin/python3\n'
+  else
+    printf 'python3\n'
+  fi
+}
+
 docker_cmd() {
   if docker info >/dev/null 2>&1; then
     printf 'docker\n'

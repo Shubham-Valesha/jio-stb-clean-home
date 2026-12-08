@@ -34,11 +34,12 @@ fi
 ok "Interface: $IFACE"
 
 info "Checking dependencies"
+PY="$(py_bin)"
 need=()
 command -v docker >/dev/null 2>&1 || need+=(docker)
 docker compose version >/dev/null 2>&1 || need+=(docker-compose-plugin)
 command -v adb >/dev/null 2>&1 || need+=(adb)
-python3 -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 || need+=(python3-pycryptodome)
+"$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 || need+=(python3-pycryptodome)
 
 if [ "${#need[@]}" -gt 0 ]; then
   info "Installing: ${need[*]}"
@@ -56,6 +57,7 @@ else
 fi
 
 python3 -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 \
+  || "$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 \
   || die "pycryptodome still missing. Install 'python-pycryptodome' (Arch) or 'python3-pycryptodome' (Debian/Fedora)."
 command -v adb >/dev/null 2>&1 || die "adb still missing. Install android-tools / adb."
 docker compose version >/dev/null 2>&1 || die "The docker compose plugin is missing."

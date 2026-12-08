@@ -3,7 +3,7 @@ description: Unlock ADB and remove ads from a Jio STB over a LAN cable
 agent: build
 ---
 
-Read `AGENTS.md` and `START-HERE.md` first.
+Read `AGENTS.md` and `README.md` first.
 
 Then walk me through the whole procedure on my Jio STB:
 

@@ -1,110 +1,86 @@
 # Jio STB Clean Home
 
-Turn a JioFiber set-top box into an **ad-free box with a clean launcher** — using one
-laptop, one LAN cable, and [opencode](https://opencode.ai).
+Turn a JioFiber set-top box into an **ad-free box with a clean launcher** — with
+one laptop, one LAN cable, and about 15 minutes.
 
 No root on the box. No firmware flashing. Every streaming app keeps working.
 Everything is reversible with one script.
 
 ![Stock Jio launcher vs the clean home screen](docs/img/before-after.png)
 
-*Left: the stock Jio launcher with its promo carousel. Right: CleanYourTV after
-the cleanup — no Jio launcher, no ads.*
+*Left: the stock Jio launcher and its promo carousel. Right: CleanYourTV after the cleanup.*
 
 ---
 
-## Tested models
+## The 60-second version
 
-| Model | Android | Firmware tested | Clean home + ads off | ADB after a reboot |
-|---|---|---|---|---|
-| `JMSC200A` | 11 | `25.1.23` | ✅ | Works while the local ACS is reachable at boot |
-| `JMSD200A` | 11 | `25.1.9`  | ✅ | Drops if the box boots without the ACS — redo the cable |
+```bash
+git clone https://github.com/Shubham-Valesha/jio-stb-clean-home
+cd jio-stb-clean-home
 
-> The upstream project also lists `JMSK200A` as supported. We have not tested it.
-> Other Jio/JHS boxes use a different certificate chain and are **not** covered.
+# Plug the LAN cable: laptop <-> the box's LAN port
+sudo bash scripts/setup-laptop.sh
+sudo bash scripts/start-acs.sh
 
-The ad-free result is stored **on the box** and survives reboots on both models.
-ADB is the only part that is tied to the laptop — it is a maintenance channel,
-not something the box needs to stay clean.
+# Power-cycle the box: unplug the power plug, wait 5 s, plug it back in
+bash scripts/unlock-adb.sh        # it will ask you to power-cycle once more
+bash scripts/jio-clean-home.sh 192.168.10.2:5555
+
+# Move the cable back to your router, then:
+sudo bash scripts/cleanup.sh
+```
+
+That is the whole thing. Everything below is detail, checkpoints, and what to do
+when a step misbehaves.
+
+> `192.168.10.1` and `192.168.10.2` are **fixed lab addresses** used only on the
+> direct cable. They never touch your router or your normal network.
 
 ---
 
-## What changes
+## Contents
+
+- [What this does](#what-this-does)
+- [Is my box supported?](#is-my-box-supported)
+- [What you need](#what-you-need)
+- [Step by step](#step-by-step)
+  - [1. Prepare the laptop](#step-1-prepare-the-laptop)
+  - [2. Start the local server](#step-2-start-the-local-server)
+  - [3. First cold boot](#step-3-first-cold-boot)
+  - [4. Turn on ADB](#step-4-turn-on-adb)
+  - [5. Clean the box](#step-5-clean-the-box)
+  - [6. Restore the laptop](#step-6-restore-the-laptop)
+- [Troubleshooting](#troubleshooting)
+- [Undo everything](#undo-everything)
+- [FAQ](#faq)
+- [Safety and legal](#safety-and-legal)
+- [How this was built](#how-this-was-built)
+- [Credits](#credits)
+- [License](#license)
+
+---
+
+## What this does
+
+The box runs a TR-069 (CWMP) client. On boot it phones home to Jio's server and
+asks what to do. We answer that call locally and tell it to switch on ADB. Then
+we use ADB to clean it up.
 
 | Removed | Kept |
 |---|---|
 | Ad service and promo-content service | JioTV+ and Live TV |
 | Analytics and telemetry (ADC, system stats, pod log) | Netflix, Prime Video, Hotstar, Sun NXT, Zee5, SonyLIV, Hoichoi |
 | Remote diagnostics and the promo bot | Remote control, casting, Settings |
-| OTA updaters + automatic updates | Wi-Fi, Bluetooth, voice assistant |
+| OTA updaters and automatic updates | Wi-Fi, Bluetooth, voice assistant |
 | The stock ad-filled launcher (for your user only) | Jio Store (unless you pass `--strict`) |
 
 The stock launcher is **uninstalled for the current user**, not deleted from the
-system, so `scripts/jio-restore-home.sh` can bring it back.
+system, so the restore script can bring it back.
 
----
+**What it does not do:** no root, no firmware, no bootloader, no DRM, no
+subscription bypass. It changes settings on a device you own.
 
-## What you need
-
-- A Linux laptop with NetworkManager and Docker (Arch, Debian/Ubuntu, Fedora).
-- One Ethernet cable.
-- The Jio STB, its power adapter, and its remote.
-- Internet on the laptop — **Wi-Fi is easiest**, because the cable gets used for the box.
-- About 15 minutes.
-
-The scripts install what is missing (`docker`, `adb`, `python-pycryptodome`).
-
----
-
-## Quick start
-
-```bash
-git clone https://github.com/Shubham-Valesha/jio-stb-clean-home
-cd jio-stb-clean-home
-
-# 1. Plug the LAN cable: laptop  <->  the box's LAN port
-sudo bash scripts/setup-laptop.sh
-sudo bash scripts/start-acs.sh
-
-# 2. Cold-boot the box: unplug the power plug, wait 5 s, plug it back in
-
-# 3. In a second terminal
-bash scripts/unlock-adb.sh
-bash scripts/jio-clean-home.sh 192.168.10.2:5555
-
-# 4. Move the cable back to your router, then restore the laptop
-sudo bash scripts/cleanup.sh
-```
-
-`192.168.10.1` and `192.168.10.2` are **fixed lab addresses** used only on the
-direct cable. They are not your router's network and do not touch it.
-
-Step-by-step detail: **[docs/02-unlock-adb.md](docs/02-unlock-adb.md)**.
-
----
-
-## Let opencode drive it
-
-The repo ships an `AGENTS.md` that tells the agent exactly how this box behaves,
-including the parts that are easy to get wrong. With opencode open in the repo,
-use any model — including the free ones from `/models`:
-
-> Read `AGENTS.md` and `START-HERE.md`. Unlock ADB on my Jio STB over the LAN
-> cable, remove the ads, install the clean launcher, then restore my laptop's
-> networking. Ask me before anything destructive.
-
-Or use the bundled command:
-
-```
-/setup-stb
-```
-
-The agent still needs you for the physical bits: plugging the cable and
-power-cycling the box.
-
----
-
-## How it works
+### How it works
 
 ```
    box  ──LAN cable──  laptop
@@ -116,45 +92,513 @@ power-cycling the box.
                                               USBDebugging = true
 ```
 
-The box expects to phone home to Jio's TR-069 server while it boots. We answer
-that call locally, then ask it to switch on ADB. That is the whole trick.
+---
+
+## Is my box supported?
+
+| Model | Android | Firmware tested | Clean home + ads off | ADB after a reboot |
+|---|---|---|---|---|
+| `JMSC200A` | 11 | `25.1.23` | ✅ | Works while the local server is reachable at boot |
+| `JMSD200A` | 11 | `25.1.9`  | ✅ | Drops if the box boots without it — redo the cable |
+| `JMSK200A` | 11 | not tested | likely works | likely the same as `JMSC200A` |
+| JHS / other families | — | — | ❌ unsupported | different certificate chain |
+
+Check yours before you start: **Settings → About**, or the label on the bottom.
+The firmware string looks like `JioSTB-<MODEL>-<version>`.
+
+The ad-free result is stored **on the box** and survives reboots. ADB is the only
+part tied to the laptop — it is a maintenance channel, not something the box needs
+to stay clean.
+
+> Tried it on another model? Please
+> [open a model report](https://github.com/Shubham-Valesha/jio-stb-clean-home/issues/new?template=model-report.md)
+> so the table grows.
 
 ---
 
-## Docs
+## What you need
 
-| File | What it covers |
+- [ ] A **Linux laptop** with NetworkManager (Arch, Debian/Ubuntu, Fedora, openSUSE).
+- [ ] **Docker** — the setup script installs it if missing.
+- [ ] **Internet on the laptop** — Wi-Fi is easiest, because the cable is about to
+      be used by the box. The script pulls the Docker images before switching the
+      cable, so a wired-only laptop also works.
+- [ ] One **Ethernet cable**.
+- [ ] The box, its **12 V power adapter**, and its **remote**.
+- [ ] ~15 minutes, and **two power cycles**.
+
+Windows and macOS are not supported by these scripts (the DHCP/DNS helper is Linux).
+
+### Before you start
+
+```bash
+nmcli device status      # note the "ethernet" device, e.g. enp2s0
+docker compose version
+adb version
+bash scripts/doctor.sh   # optional: checks everything below for you
+```
+
+If something is missing, the setup script installs it.
+
+> **Never run the setup with the cable plugged into your router.** It puts a
+> static address on that port. The script only creates and edits its own profile,
+> but the cable must go to the box.
+
+---
+
+## Step by step
+
+Each step has a **checkpoint**. Do not move on until it passes.
+
+### Step 1: Prepare the laptop
+
+Plug the cable into the laptop and into the **LAN** port on the box, then:
+
+```bash
+sudo bash scripts/setup-laptop.sh
+```
+
+It will:
+
+1. find the wired interface,
+2. install `docker`, `adb`, `python-pycryptodome` if missing,
+3. pull the local-server images (needs internet — done before the switch),
+4. open the firewall on that interface only,
+5. create a NetworkManager profile `jio-stb-direct` with `192.168.10.1/24`,
+6. activate it.
+
+**Checkpoint:** the last line says `<iface> is now 192.168.10.1/24`.
+
+<details>
+<summary>If it fails</summary>
+
+| Message | Fix |
 |---|---|
-| [START-HERE.md](START-HERE.md) | The shortest path, with checkpoints |
-| [docs/01-prerequisites.md](docs/01-prerequisites.md) | Laptop, cable, network setup |
-| [docs/02-unlock-adb.md](docs/02-unlock-adb.md) | The full unlock procedure |
-| [docs/03-clean-home.md](docs/03-clean-home.md) | What the cleanup scripts change |
-| [docs/04-troubleshooting.md](docs/04-troubleshooting.md) | When a step does not work |
-| [docs/05-restore.md](docs/05-restore.md) | Undo everything |
-| [docs/06-models.md](docs/06-models.md) | Model differences and quirks |
-| [docs/07-faq.md](docs/07-faq.md) | Short answers |
+| `No wired Ethernet interface found` | plug the cable in, or run `IFACE=enp3s0 sudo bash scripts/setup-laptop.sh` |
+| dies at `docker compose pull` | no internet; connect Wi-Fi and re-run |
+| `Could not put 192.168.10.1 on ...` | cable not in the box, or the profile did not come up: `sudo nmcli connection up jio-stb-direct` |
+
+</details>
 
 ---
 
-## Good to know
+### Step 2: Start the local server
 
-- **This box has no Play Store.** Jio Store is its only app installer. The default
-  cleanup **keeps Jio Store** so you can still install apps; use `--strict` to
-  remove it too.
-- **ADB is optional.** The ad-free setup does not need it after it is applied.
-- **Factory reset wipes everything.** Re-run the cable procedure afterwards.
-- **The box must be power-cycled by the plug**, not by the remote's standby button,
-  for the boot check-in to happen.
+```bash
+sudo bash scripts/start-acs.sh
+```
+
+This starts GenieACS + MongoDB in Docker, then the DHCP/DNS helper, which starts
+the TLS front-end.
+
+**Checkpoint:** you see `GenieACS NBI/CWMP RUNNING`, `DHCP on 67`,
+`DNS on 192.168.10.1:53`, and `pass_front.py` on `8443`.
+
+<details>
+<summary>Check it manually</summary>
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:7557/devices/   # 200
+ss -lun | grep ':67 '                                                    # DHCP
+ss -ltn | grep ':8443'                                                   # TLS
+```
+
+GenieACS web UI: <http://127.0.0.1:3000> (`admin` / `admin`).
+
+</details>
+
+---
+
+### Step 3: First cold boot
+
+Unplug the **power plug** from the box. Wait 5 seconds. Plug it back in.
+
+Standby on the remote is not enough — the box only checks in at boot.
+
+Watch the log:
+
+```bash
+tail -f "vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/eth_server.log"
+```
+
+**Checkpoint:** within about a minute you see:
+
+```
+[+] Received DHCP Discover ...
+[✓] STB successfully assigned IP 192.168.10.2 ...
+[+] Answered HTTP 204 (Connectivity Check) for 192.168.10.2
+[+] Resolved DNS for 'acs.oss.jio.com' ... -> 192.168.10.1
+```
+
+And the box appears in the server:
+
+```bash
+curl -s http://127.0.0.1:7557/devices/ | python3 -m json.tool
+```
+
+<details>
+<summary>If no DHCP line appears</summary>
+
+- Cable in the box's **LAN** port, not a WAN/ONT port.
+- You power-cycled by the plug, not the remote.
+- The lab address is missing: `ip -4 addr show <iface> | grep 192.168.10.1`.
+- Try another cable or port.
+
+If DHCP works but there is no `Inform` in
+`vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/tls/pass_front.log`,
+the firewall is the usual cause: `sudo ufw status`.
+
+</details>
+
+---
+
+### Step 4: Turn on ADB
+
+```bash
+bash scripts/unlock-adb.sh
+```
+
+It clears the task queue, queues **one** task (`USBDebugging=true`), restarts the
+server, then asks you to **power-cycle the box again**. Do that.
+
+**Checkpoint:** it prints `ADB connected: <MODEL> (<FIRMWARE>)`.
+
+If the TV shows **"Allow USB debugging?"**, tick **Always allow** and press
+**Allow** with the remote.
+
+<details>
+<summary>Why this step is fussy</summary>
+
+- The box only checks in at boot. Its remote-wake port is closed and its periodic
+  interval is 24 h, so a power cycle is the only trigger.
+- `JMSD200A` rejects some update parameters with `9007 Invalid parameter value`
+  and then stalls the whole queue. The script queues **only** the ADB task.
+- GenieACS caches the queue at startup, so the script restarts the container after
+  queueing.
+
+If it still does not open: confirm the task list is empty afterwards (it was
+delivered), look for `USBDebugging` in `tls/pass_front.log`, and power-cycle once
+more. Do not add extra parameters.
+
+</details>
+
+<details>
+<summary>Manual fallback</summary>
+
+```bash
+# find the device id
+curl -s http://127.0.0.1:7557/devices/ | python3 -m json.tool
+
+# queue only the ADB task
+curl -s -X POST "http://127.0.0.1:7557/devices/<DEVICE_ID>/tasks" \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"setParameterValues","parameterValues":[["Device.JioSTB.USB.USBDebugging",true,"xsd:boolean"]]}'
+
+docker restart genieacs
+# power-cycle the box, then
+adb connect 192.168.10.2:5555
+```
+
+</details>
+
+---
+
+### Step 5: Clean the box
+
+```bash
+bash scripts/jio-clean-home.sh 192.168.10.2:5555
+```
+
+This installs CleanYourTV, makes it the home screen, removes the stock launcher
+for your user, then disables the ad/telemetry/OTA services.
+
+**Checkpoint:** the box jumps to the clean home, and the output ends with
+`Done. Reboot the box once...`. Reboot it once and confirm it lands back on the
+clean home.
+
+<details>
+<summary>What exactly gets disabled</summary>
+
+Ad, analytics, telemetry, diagnostics, OTA:
+
+```
+com.jio.stbadservice
+com.jio.bioscopecontentservice
+com.jio.systemstats
+com.rjil.podlogservice
+com.jio.adc.aka
+com.jio.adc.embedded
+com.jio.backgroundscheduler
+com.jio.stb.remotediagnose
+com.jio.stb.bot
+com.jio.screensaver
+com.jio.httpupdate
+com.jio.usbupdate
+```
+
+Plus `settings put global ota_disable_automatic_update 1`.
+
+`--strict` also disables `com.jio.store`, `com.jio.media.jionewsstb`,
+`com.jio.jiocloudpc`, `com.jiostb.jiogames`, `com.aksys.jiogamepad`.
+
+</details>
+
+<details>
+<summary>Verify by hand</summary>
+
+```bash
+T=192.168.10.2:5555
+
+adb -s $T shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME'
+# must be com.gathin.tvhome/.MainActivity
+
+adb -s $T shell 'settings get global ota_disable_automatic_update'   # 1
+adb -s $T shell 'pm list packages -d' | wc -l                        # count
+```
+
+</details>
+
+---
+
+### Step 6: Restore the laptop
+
+Move the cable from the laptop to your **router** (the box end stays), then:
+
+```bash
+sudo bash scripts/cleanup.sh
+```
+
+It stops the server, removes the firewall rule, deletes `jio-stb-direct`, and
+re-activates whatever wired profile was active before.
+
+**Checkpoint:** your laptop's wired networking is back to normal, and the box has
+internet again.
+
+---
+
+## Troubleshooting
+
+Run this first — it checks the whole chain and tells you the next command:
+
+```bash
+bash scripts/doctor.sh
+```
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `No wired Ethernet interface found` | no cable/adapter | plug in, or set `IFACE=` |
+| setup dies at `docker compose pull` | no internet | connect Wi-Fi, re-run |
+| `does not have 192.168.10.1/24` | profile not active | `sudo nmcli connection up jio-stb-direct` |
+| no DHCP lines after boot | wrong port, or not power-cycled by the plug | check LAN port, unplug 5 s |
+| DHCP but no DNS | firewall | `sudo ufw status`, re-run setup |
+| DNS but no `Inform` | box cached the old server, or TLS rejected | power-cycle again; check the log for certificate errors |
+| `unlock-adb.sh` says no box checked in | the box never Informed | boot it while the server is running |
+| ADB port never opens | task missed the boot | re-run `unlock-adb.sh`, power-cycle |
+| `adb` says `unauthorized` | dialog not accepted | wake the TV, accept "Always allow" |
+| `adb` says `offline` | stale transport | `adb kill-server && adb connect 192.168.10.2:5555` |
+| `more than one device` | old Wi-Fi transport listed | `adb disconnect <old-ip>:5555` |
+| home unchanged after cleanup | stock launcher still default | re-run `install-launcher.sh`, reboot |
+| ads return after an update | OTA installed | re-run `jio-ads-off.sh` |
+| box not found over mDNS later | different network | `adb connect <box-ip>:5555` |
+
+### Read the two logs
+
+```bash
+G="vendor/STB-Comprehensive-Guide/Enable DeveloperOptions"
+
+tail -f "$G/eth_server.log"      # DHCP / DNS / captive portal
+tail -f "$G/tls/pass_front.log"  # what the box sent and received
+```
+
+A healthy boot, in order: `DHCP Discover → Offer 192.168.10.2 → ACK`, then
+`HTTP 204`, then `DNS acs.oss.jio.com → 192.168.10.1`, then a TLS connect and
+`POST /ftacs-digest/ACS`.
+
+A `9007 Invalid parameter value` fault means a bad parameter was queued. Clear
+the tasks and queue only `USBDebugging` (`unlock-adb.sh` does this).
+
+### Start over
+
+```bash
+sudo bash scripts/cleanup.sh
+# replug the cable into the box, then
+sudo bash scripts/setup-laptop.sh
+sudo bash scripts/start-acs.sh
+bash scripts/unlock-adb.sh
+```
+
+Re-running is safe. A failed attempt does not damage the box.
+
+---
+
+## Undo everything
+
+### Restore the stock launcher and re-enable everything
+
+```bash
+bash scripts/jio-restore-home.sh 192.168.10.2:5555
+```
+
+That reinstalls the stock Jio launcher, re-enables every package, clears the
+accessibility and screensaver overrides, and unfreezes OTA. CleanYourTV stays
+installed; remove it with:
+
+```bash
+adb -s 192.168.10.2:5555 uninstall com.gathin.tvhome
+```
+
+### Undo one package
+
+```bash
+adb -s 192.168.10.2:5555 shell pm enable com.jio.store
+```
+
+### Factory reset
+
+Wipes `/data`: the clean home, the disabled packages and ADB all go away, along
+with app logins. Re-run the procedure afterwards.
+
+### What is never changed
+
+Firmware, bootloader, the system partition, your Wi-Fi credentials on the box,
+your streaming-app accounts.
+
+---
+
+## FAQ
+
+<details>
+<summary><b>Will Netflix / Prime / Hotstar / JioTV+ still work?</b></summary>
+
+Yes. No streaming app is touched. Only Jio's ad, analytics, telemetry,
+diagnostics and update services are disabled.
+
+</details>
+
+<details>
+<summary><b>Does this root the box?</b></summary>
+
+No. Everything runs over ADB as the `shell` user. No `su`, no firmware changes.
+
+</details>
+
+<details>
+<summary><b>Does it survive a reboot?</b></summary>
+
+Yes. The launcher and the disabled packages are stored on the box and have been
+verified across reboots on both tested models. ADB is the exception on
+`JMSD200A`: it needs the cable again after a boot without the local server.
+
+</details>
+
+<details>
+<summary><b>Do I need the laptop after setup?</b></summary>
+
+No. Only if you want ADB back on `JMSD200A`, or want to change something later.
+
+</details>
+
+<details>
+<summary><b>Can I install new apps?</b></summary>
+
+Yes, through Jio Store — which the default cleanup keeps. These boxes have no
+Play Store. If you used `--strict`, re-enable it with
+`adb shell pm enable com.jio.store`.
+
+</details>
+
+<details>
+<summary><b>Will an OTA update bring the ads back?</b></summary>
+
+The updaters are disabled and automatic updates are frozen. If one slips
+through, re-run `scripts/jio-ads-off.sh`.
+
+</details>
+
+<details>
+<summary><b>Why two cold boots?</b></summary>
+
+The first boot makes the box check in, so the server can see it and queue a task.
+The second boot delivers that task. There is no way to poke the box remotely.
+
+</details>
+
+<details>
+<summary><b>Why a cable? Can it be done over Wi-Fi?</b></summary>
+
+The first unlock needs the box to talk to *our* server instead of Jio's, which
+means controlling DHCP and DNS on the network it boots onto. Afterwards, ADB over
+Wi-Fi works normally.
+
+</details>
+
+<details>
+<summary><b>Can I use a Raspberry Pi instead of a laptop?</b></summary>
+
+Yes, if it runs Docker and can do the DHCP/DNS/TLS part. The scripts assume
+NetworkManager for the wired interface; you would set `192.168.10.1/24` manually.
+
+</details>
+
+<details>
+<summary><b>Is this legal? Will Jio know?</b></summary>
+
+It is your device. You are changing settings, not breaking DRM or redistributing
+firmware. The box stops sending telemetry — that is the point. Nothing here hides
+the device from Jio's network or bypasses a subscription. Local rules vary; this
+is not legal advice.
+
+</details>
+
+<details>
+<summary><b>I broke something.</b></summary>
+
+Run `scripts/jio-restore-home.sh <ip>:5555`. If ADB is gone, do a factory reset
+and start over. Nothing here is permanent.
+
+</details>
+
+---
+
+## Safety and legal
+
+This is an unofficial tool. It does not modify firmware, but it does disable
+services the vendor ships. You are responsible for your device, your warranty,
+and your local rules.
+
+Nothing here is affiliated with or endorsed by Reliance Jio. Jio, JioFiber,
+JioTV+, JioHotstar and related marks belong to Reliance Industries Limited. All
+other app names belong to their owners.
+
+**Never publish** your serial number, MAC address, device ID, Wi-Fi password, or
+LAN addresses when asking for help. The model and firmware string are enough.
 
 ---
 
 ## How this was built
 
 Written and tested in [opencode](https://opencode.ai) with a free model
-(DeepSeek V4.1 Flash Free at the time of writing), on two real boxes. A human
-did the cable swaps and verified every step; the agent wrote the scripts and the
-docs. The `AGENTS.md` in this repo is the same playbook, so an agent on the free
-tier can walk you through the procedure.
+(DeepSeek V4.1 Flash Free at the time of writing), on two real boxes. A human did
+the cable swaps and verified every step; the agent wrote the scripts and the docs.
+The `AGENTS.md` in this repo is the same playbook, so an agent on the free tier
+can walk you through the procedure.
+
+### Let opencode drive it
+
+With opencode open in the repo, use any model — including the free ones from
+`/models` — and paste:
+
+> Read `AGENTS.md` and `README.md`. Unlock ADB on my Jio STB over the LAN cable,
+> remove the ads, install the clean launcher, then restore my laptop's
+> networking. Ask me before anything destructive.
+
+Or run the bundled command:
+
+```
+/setup-stb
+```
+
+You still do the physical bits: plugging the cable and power-cycling the box.
 
 ---
 
@@ -162,16 +606,9 @@ tier can walk you through the procedure.
 
 Built on the excellent [STB-Comprehensive-Guide](https://github.com/ramneet4002/STB-Comprehensive-Guide)
 (MIT) by Romy, which packages the JFC-Group/Housekeeping-PoC work by ak_0o7 and
-Otus9051. The clean launcher is **CleanYourTV** by gathin. The local ACS is
+Otus9051. The clean launcher is **CleanYourTV** by gathin. The local server is
 [GenieACS](https://genieacs.com/). See [NOTICE.md](NOTICE.md).
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
-
-## Disclaimer
-
-This is an unofficial tool. It changes settings on a device you own. It does not
-modify firmware, but it does disable services the vendor ships. You are
-responsible for your device, your warranty, and your local rules. Nothing here
-is affiliated with or endorsed by Reliance Jio.

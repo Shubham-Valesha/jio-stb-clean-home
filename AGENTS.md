@@ -4,7 +4,7 @@ You are helping a non-expert turn a **JioFiber set-top box** into an ad-free box
 with the **CleanYourTV** launcher, using a laptop and one LAN cable.
 
 Read this whole file before running anything. Then follow
-`START-HERE.md` step by step.
+`README.md` step by step.
 
 ---
 
