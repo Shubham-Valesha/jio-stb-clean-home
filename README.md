@@ -229,6 +229,10 @@ success.
 CI runs the same checks on a real `windows-latest` runner for every change under
 `windows/` — see [`.github/workflows/windows.yml`](.github/workflows/windows.yml).
 
+Running it on real hardware for the first time? Follow
+[`windows/TESTING.md`](windows/TESTING.md) — a per-box test card with checkpoints
+and the exact outputs to record.
+
 What still needs real hardware: DHCP/DNS answering on the physical Ethernet
 port, the box checking in, and ADB over the cable. A Windows laptop, or a
 Windows VM with a USB-to-Ethernet adapter passed through, is the only way to
