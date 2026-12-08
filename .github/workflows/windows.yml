@@ -1,0 +1,76 @@
+name: Windows
+
+on:
+  push:
+    paths:
+      - 'windows/**'
+      - 'scripts/acs.py'
+      - '.github/workflows/windows.yml'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'scripts/acs.py'
+      - '.github/workflows/windows.yml'
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    name: Parse, help, doctor, queue logic
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Parse stb.ps1
+        shell: pwsh
+        run: |
+          $tokens = $null
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'windows/stb.ps1'), [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Error "line $($_.Extent.StartLineNumber): $($_.Message)" }
+            exit 1
+          }
+          'parse: OK'
+
+      - name: Help runs and exits 0
+        shell: pwsh
+        run: |
+          $out = & ./windows/stb.ps1 help 2>&1 | Out-String
+          $out
+          if ($LASTEXITCODE -ne 0) { Write-Error "help exited $LASTEXITCODE"; exit 1 }
+          if ($out -notmatch 'setup') { Write-Error 'help text is missing the actions'; exit 1 }
+
+      - name: Line endings
+        shell: pwsh
+        run: |
+          $cmd = [System.IO.File]::ReadAllText((Resolve-Path 'windows/stb.cmd'))
+          if ($cmd -notmatch "`r`n") { Write-Error 'stb.cmd must use CRLF so cmd.exe reads it'; exit 1 }
+          'line endings: OK'
+
+      - name: Doctor reaches its summary
+        shell: pwsh
+        run: |
+          # A runner has no Docker Desktop and maybe no physical NIC, so failures
+          # are expected. What matters is that doctor runs to the summary instead
+          # of crashing, and does not claim "not Windows".
+          $out = & ./windows/stb.ps1 doctor 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          $out
+          if ($code -eq 2) { Write-Error 'doctor thinks this is not Windows'; exit 1 }
+          if ($out -notmatch '\d+ pass, \d+ warn, \d+ fail') {
+            Write-Error 'doctor did not reach its summary'
+            exit 1
+          }
+          'doctor: reached summary'
+
+      - name: GenieACS queue logic
+        shell: pwsh
+        run: |
+          ./windows/tests/queue-test.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }

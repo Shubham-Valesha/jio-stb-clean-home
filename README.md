@@ -212,6 +212,28 @@ Things worth knowing:
 > **The same warning applies:** plug the cable into the box, not into your
 > router, before running `setup`.
 
+### Testing the Windows port
+
+Two checks need no box, no cable and no admin:
+
+```powershell
+.\windows\stb.ps1 doctor         # tools, Docker mode, network, firewall
+.\windows\tests\queue-test.ps1   # the GenieACS queue logic against a mock
+```
+
+The second one starts a throwaway HTTP server, loads the three task functions
+from `stb.ps1`, and asserts that it polls the right device, deletes the old
+tasks, and queues only `USBDebugging`. It takes a few seconds and exits `0` on
+success.
+
+CI runs the same checks on a real `windows-latest` runner for every change under
+`windows/` — see [`.github/workflows/windows.yml`](.github/workflows/windows.yml).
+
+What still needs real hardware: DHCP/DNS answering on the physical Ethernet
+port, the box checking in, and ADB over the cable. A Windows laptop, or a
+Windows VM with a USB-to-Ethernet adapter passed through, is the only way to
+exercise those.
+
 ---
 
 ## Step by step

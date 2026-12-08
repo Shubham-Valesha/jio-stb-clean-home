@@ -67,6 +67,10 @@ Git Bash, WSL or a live USB — the native port does the same work.
 **Linux container** mode. The helper must run as a normal Windows process on the
 physical adapter; WSL2 NAT cannot serve DHCP/DNS to the box.
 
+To check the port without hardware, run `.\windows\stb.ps1 doctor` and
+`.\windows\tests\queue-test.ps1` (mock GenieACS, no Docker or box needed). CI
+runs both on `windows-latest`.
+
 ---
 
 ## The procedure
