@@ -10,6 +10,11 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 require_root
 
+# The whole direct-link setup is NetworkManager-based. Fail early with a
+# readable message instead of dying inside `nmcli connection add`.
+command -v nmcli >/dev/null 2>&1 \
+  || die "NetworkManager (nmcli) is required for the direct cable. Install and enable NetworkManager, then re-run."
+
 install_pkgs() {
   if command -v pacman >/dev/null 2>&1; then
     pacman -S --needed --noconfirm "$@"
@@ -53,16 +58,20 @@ need=()
 command -v docker >/dev/null 2>&1 || need+=(docker)
 docker compose version >/dev/null 2>&1 || need+=(docker-compose-plugin)
 command -v adb >/dev/null 2>&1 || need+=(adb)
+command -v curl >/dev/null 2>&1 || need+=(curl)
 "$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 || need+=(python3-pycryptodome)
 
 if [ "${#need[@]}" -gt 0 ]; then
   info "Installing: ${need[*]}"
-  # Package names differ per distro; try the common ones.
+  # Package names differ per distro; try the common ones. Docker first because
+  # `docker compose` needs the daemon, and `docker.io` is the engine on
+  # Debian/Ubuntu while `docker` is the engine on Arch/Fedora/openSUSE.
   for p in "${need[@]}"; do
     case "$p" in
-      docker)                install_one_of docker || true ;;
-      docker-compose-plugin) install_one_of docker-compose-plugin docker-compose || true ;;
+      docker)                install_one_of docker.io docker-ce moby-engine docker || true ;;
+      docker-compose-plugin) install_one_of docker-compose-plugin docker-compose-v2 docker-compose || true ;;
       adb)                   install_one_of android-tools adb || true ;;
+      curl)                  install_one_of curl || true ;;
       python3-pycryptodome)  install_one_of python-pycryptodome python3-pycryptodome || true ;;
     esac
   done
@@ -74,7 +83,8 @@ python3 -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 \
   || "$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 \
   || die "pycryptodome still missing. Install 'python-pycryptodome' (Arch) or 'python3-pycryptodome' (Debian/Fedora)."
 command -v adb >/dev/null 2>&1 || die "adb still missing. Install android-tools / adb."
-docker compose version >/dev/null 2>&1 || die "The docker compose plugin is missing."
+command -v curl >/dev/null 2>&1 || die "curl is still missing. Install the 'curl' package."
+docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing ('docker compose' does not work). Install docker-compose-plugin (Arch/Fedora) or docker-compose-v2 (Debian/Ubuntu), then re-run."
 
 info "Enabling Docker"
 systemctl enable --now docker

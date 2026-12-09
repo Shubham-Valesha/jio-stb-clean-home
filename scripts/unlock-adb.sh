@@ -14,6 +14,9 @@
 set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 
+# Absolute entry point for hints the agent follows, so they work from any cwd.
+ENTRY="$(printf '%q' "$REPO_ROOT/scripts/stb.sh")"
+
 DEVICE=""
 WAIT=360
 QUEUE_ONLY=0
@@ -71,7 +74,12 @@ if [ "$WAIT_ONLY" -eq 0 ]; then
 
   info "Restarting the ACS so it reloads the task queue"
   read -r -a DOCKER <<<"$(docker_cmd)"
-  "${DOCKER[@]}" restart genieacs >/dev/null
+  # The task is in MongoDB, so a failed restart must not abort the unlock: the
+  # box still picks it up at boot. stdin is closed so a passwordless-sudo
+  # failure cannot hang the agent.
+  if ! "${DOCKER[@]}" restart genieacs >/dev/null 2>&1 </dev/null; then
+    warn "Could not restart GenieACS automatically (Docker may need a fresh login). The task is queued and will run at the box's next boot."
+  fi
   sleep 6
 
   if wait_for_port "$STB_IP" 5555 2; then
@@ -85,7 +93,7 @@ if [ "$WAIT_ONLY" -eq 0 ]; then
     mark_queued
     echo
     echo "POWER_CYCLE_NOW=1"
-    echo "NEXT_INSTRUCTION=Unplug the box's power, wait 5 seconds, plug it back in. Then run: bash scripts/stb.sh unlock --wait-only"
+    echo "NEXT_INSTRUCTION=Unplug the box's power, wait 5 seconds, plug it back in. Then run: bash $ENTRY unlock --wait-only"
     exit 0
   fi
 fi

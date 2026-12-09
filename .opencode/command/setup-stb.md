@@ -19,10 +19,12 @@ Then loop:
    the exact `NEXT_COMMAND` line and wait.
 3. For `unlock`: run the queue form, tell me to cold-boot the box, then run the
    wait form. Wait for me to confirm each physical action.
-4. For `power_cycle`, `adapter`, `accept_adb` or `switch_containers`, give me
+4. For `connect`, run `NEXT_COMMAND` — it attaches ADB, which is what makes the
+   TV dialog appear.
+5. For `power_cycle`, `adapter`, `accept_adb` or `switch_containers`, give me
    `NEXT_INSTRUCTION` and wait.
-5. Re-run `next` after every step.
-6. Stop at `done`, then run `cleanup` and tell me to move the cable back.
+6. Re-run `next` after every step.
+7. Stop at `done`, then run `cleanup` and tell me to move the cable back.
 
 Only ask me to: plug the cable, cold-boot the box (twice), accept the ADB dialog
 on the TV, and move the cable back. Ask before anything destructive, never print

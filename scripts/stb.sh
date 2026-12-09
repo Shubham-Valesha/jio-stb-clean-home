@@ -40,12 +40,15 @@ ACTION="${1:-help}"
 
 need_root() {
   if [ "$(id -u)" -ne 0 ]; then
+    # Build an absolute path: the agent may have been started from another
+    # directory and cannot rely on a relative "scripts/stb.sh" working.
+    local cmd a
+    cmd="sudo bash $(printf '%q' "$HERE/stb.sh") $(printf '%q' "$ACTION")"
+    for a in "$@"; do
+      cmd="$cmd $(printf '%q' "$a")"
+    done
     printf 'NEED_SUDO=1\n'
-    if [ $# -gt 0 ]; then
-      printf 'NEXT_COMMAND=sudo bash scripts/stb.sh %s %s\n' "$ACTION" "$*"
-    else
-      printf 'NEXT_COMMAND=sudo bash scripts/stb.sh %s\n' "$ACTION"
-    fi
+    printf 'NEXT_COMMAND=%s\n' "$cmd"
     printf 'NEXT_INSTRUCTION=This step needs root. Run the NEXT_COMMAND line in your terminal.\n'
     exit 3
   fi

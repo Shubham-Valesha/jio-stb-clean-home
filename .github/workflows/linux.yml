@@ -66,7 +66,8 @@ jobs:
           echo "$code"
           [ "$code" -eq 3 ]
           echo "$out" | grep -q '^NEED_SUDO=1'
-          echo "$out" | grep -q '^NEXT_COMMAND=sudo bash scripts/stb.sh setup'
+          # The command must be absolute so it works from any working directory.
+          echo "$out" | grep -Eq '^NEXT_COMMAND=sudo bash /.+/scripts/stb\.sh setup$'
 
       - name: Unlock flags
         shell: bash

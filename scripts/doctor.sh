@@ -22,6 +22,8 @@ esac
 
 PASS=0; WARN=0; FAIL=0
 ROWS=()
+# Absolute entry point, so every NEXT_COMMAND works from any directory.
+ENTRY="$(printf '%q' "$REPO_ROOT/scripts/stb.sh")"
 record() { ROWS+=("$1|$2"); }
 pass() { PASS=$((PASS+1)); record PASS "$1"; [ "$BRIEF" -eq 0 ] && printf '  \033[1;32mPASS\033[0m  %s\n' "$1"; return 0; }
 warn() { WARN=$((WARN+1)); record WARN "$1"; [ "$BRIEF" -eq 0 ] && printf '  \033[1;33mWARN\033[0m  %s\n' "$1"; return 0; }
@@ -184,7 +186,7 @@ if [ "$HAVE_ADB" = yes ]; then
     ADB_DEVICE=yes
     pass "adb has an authorised device at $TARGET"
     MODEL="$(adb -s "$TARGET" shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
-    build="$(adb -s "$TARGET" shell ro.build.display.id 2>/dev/null | tr -d '\r')"
+    build="$(adb -s "$TARGET" shell getprop ro.build.display.id 2>/dev/null | tr -d '\r')"
     [ -n "$MODEL" ] && pass "model $MODEL ($build)"
     if adb -s "$TARGET" shell pm path com.gathin.tvhome >/dev/null 2>&1; then
       home="$(adb -s "$TARGET" shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' 2>/dev/null | tail -1 | tr -d '\r')"
@@ -213,35 +215,45 @@ NEXT_ACTION=""; NEXT_COMMAND=""; NEXT_INSTRUCTION=""
 if [ -z "$IFACE" ]; then
   NEXT_ACTION=adapter
   NEXT_INSTRUCTION="Plug an Ethernet cable or USB adapter into the laptop, then plug the other end into the box's LAN port."
-elif [ "$HAVE_DOCKER" = no ] || [ "$HAVE_ADB" = no ] || [ "$HAVE_COMPOSE" = no ] || [ "$HAVE_PYCRYPTO" = no ]; then
+elif [ "$HAVE_DOCKER" = no ] || [ "$HAVE_ADB" = no ] || [ "$HAVE_COMPOSE" = no ] || [ "$HAVE_PYCRYPTO" = no ] || [ "$HAVE_CURL" = no ]; then
   NEXT_ACTION=setup
-  NEXT_COMMAND="sudo bash scripts/stb.sh setup"
+  NEXT_COMMAND="sudo bash $ENTRY setup"
   NEXT_INSTRUCTION="Install the missing tools and set up the direct cable."
+elif [ "$HAVE_NMCLI" = no ]; then
+  NEXT_ACTION=setup
+  NEXT_COMMAND="sudo bash $ENTRY setup"
+  NEXT_INSTRUCTION="NetworkManager (nmcli) is required for the direct cable and is missing. Install NetworkManager, then run setup."
 elif [ "$LAB_ADDRESS" = missing ] || [ "$PROFILE" = missing ] || { [ "$UFW_RULE" = missing ]; }; then
   NEXT_ACTION=setup
-  NEXT_COMMAND="sudo bash scripts/stb.sh setup"
+  NEXT_COMMAND="sudo bash $ENTRY setup"
   NEXT_INSTRUCTION="Prepare the laptop: Docker images, firewall, and 192.168.10.1 on the cable port."
 elif [ "$NBI" = down ]; then
   NEXT_ACTION=start
-  NEXT_COMMAND="sudo bash scripts/stb.sh start"
+  NEXT_COMMAND="sudo bash $ENTRY start"
   NEXT_INSTRUCTION="Start the local ACS server."
 elif [ "$BOX_REACHABLE" = no ]; then
   NEXT_ACTION=power_cycle
   NEXT_INSTRUCTION="Make sure the cable is in the box's LAN port, then unplug the box's power, wait 5 seconds, and plug it back in."
 elif [ "$ADB_PORT" = closed ] && [ "$UNLOCK_QUEUED" = yes ]; then
   NEXT_ACTION=unlock_wait
-  NEXT_COMMAND="bash scripts/stb.sh unlock --wait-only"
+  NEXT_COMMAND="bash $ENTRY unlock --wait-only"
   NEXT_INSTRUCTION="The ADB task is queued. Cold-boot the box now: unplug its power, wait 5 seconds, plug it back in. Then run the wait step."
 elif [ "$ADB_PORT" = closed ]; then
   NEXT_ACTION=unlock
-  NEXT_COMMAND="bash scripts/stb.sh unlock --queue"
+  NEXT_COMMAND="bash $ENTRY unlock --queue"
   NEXT_INSTRUCTION="Queue the ADB task and reboot the box when asked."
-elif [ "$ADB_DEVICE" = no ] || [ "$ADB_DEVICE" = offline ] || [ "$ADB_DEVICE" = unauthorized ]; then
+elif [ "$ADB_DEVICE" = unauthorized ]; then
   NEXT_ACTION=accept_adb
   NEXT_INSTRUCTION="On the TV, tick 'Always allow' and press Allow with the remote."
+elif [ "$ADB_PORT" = open ] && [ "$ADB_DEVICE" != yes ]; then
+  # Port is open (the ADB task already ran) but this laptop has no transport.
+  # Nothing would ever show the dialog until we actually connect.
+  NEXT_ACTION=connect
+  NEXT_COMMAND="bash $ENTRY unlock --wait-only"
+  NEXT_INSTRUCTION="ADB is open on the box but this laptop is not attached. Run the connect step; if the TV asks, tick 'Always allow' and press Allow."
 elif [ "$CLEAN_HOME" = no ]; then
   NEXT_ACTION=clean
-  NEXT_COMMAND="bash scripts/stb.sh clean 192.168.10.2:5555"
+  NEXT_COMMAND="bash $ENTRY clean 192.168.10.2:5555"
   NEXT_INSTRUCTION="Install the clean home and disable ads, telemetry and OTA."
 else
   NEXT_ACTION=done
@@ -281,7 +293,7 @@ printf '  %d pass, %d warn, %d fail\n' "$PASS" "$WARN" "$FAIL"
 echo
 echo "Next step"
 case "$NEXT_ACTION" in
-  setup|start|unlock|clean) echo "  $NEXT_COMMAND" ;;
+  setup|start|unlock|connect|clean) echo "  $NEXT_COMMAND" ;;
   *) echo "  $NEXT_INSTRUCTION" ;;
 esac
 echo

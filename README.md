@@ -317,7 +317,7 @@ sudo bash scripts/stb.sh setup
 It will:
 
 1. find the wired interface,
-2. install `docker`, `adb`, `python-pycryptodome` if missing,
+2. install `docker`, `adb`, `curl`, `python-pycryptodome` if missing,
 3. pull the local-server images (needs internet — done before the switch),
 4. open the firewall on that interface only,
 5. create a NetworkManager profile `jio-stb-direct` with `192.168.10.1/24`,
@@ -561,6 +561,7 @@ bash scripts/stb.sh doctor      # Linux
 | DHCP but no DNS | firewall | `sudo ufw status`, re-run setup |
 | DNS but no `Inform` | box cached the old server, or TLS rejected | power-cycle again; check the log for certificate errors |
 | `unlock-adb.sh` says no box checked in | the box never Informed | boot it while the server is running |
+| ADB port is open but no device is attached | this PC has no adb transport, so the TV dialog cannot appear | `bash scripts/stb.sh unlock --wait-only` (Windows: `.\windows\stb.ps1 unlock -WaitOnly`) |
 | ADB port never opens | task missed the boot | re-run `unlock-adb.sh`, power-cycle |
 | `adb` says `unauthorized` | dialog not accepted | wake the TV, accept "Always allow" |
 | `adb` says `offline` | stale transport | `adb kill-server && adb connect 192.168.10.2:5555` |

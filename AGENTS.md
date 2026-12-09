@@ -99,6 +99,9 @@ loop:
   if NEXT_ACTION == unlock_wait:
       ask user to cold-boot the box (it is queued, not lost)
       run unlock --wait-only
+  if NEXT_ACTION == connect:
+      run unlock --wait-only      (the TV dialog only appears after a connect)
+      if it still is not attached, ask the user to accept on the TV
   if NEXT_ACTION in power_cycle/adapter/accept_adb/switch_containers:
       give the user NEXT_INSTRUCTION, wait for them, then re-run next
 ```
@@ -118,6 +121,7 @@ before the user has seen the clean home.
 | `power_cycle` | user | unplug box power, wait 5 s, plug back in (first boot) |
 | `unlock` | you + user | queue `USBDebugging`, user cold-boots (second boot), wait for ADB |
 | `unlock_wait` | you + user | a task is already queued; user cold-boots, then just wait |
+| `connect` | you | ADB port is open but this PC is not attached; run the wait form to connect |
 | `accept_adb` | user | tick **Always allow** and press **Allow** on the TV |
 | `switch_containers` | user | Docker Desktop → *Switch to Linux containers* |
 | `clean` | you | install CleanYourTV, remove stock launcher, disable ads/OTA |
@@ -135,11 +139,8 @@ the user. Do not replace either with a guess.
 
 - Run the `sudo` line. If the terminal can take a password, let the user type it.
 - If you cannot type into a password prompt, stop and show the user exactly one
-  line:
-
-  ```
-  sudo bash scripts/stb.sh setup
-  ```
+  line: the `NEXT_COMMAND` value from `next`. It is an absolute path, so it
+  works from any directory.
 
 - Never use `sudo -n`, never pipe a password, never write a sudoers rule.
 - The other steps (`unlock`, `clean`, `restore`, `connect`, `doctor`, `next`)
@@ -248,8 +249,9 @@ so Jio Store is the only way to install apps.
 Linux: `sudo bash scripts/stb.sh setup`
 Windows: `.\windows\stb.ps1 setup`
 
-- Installs Docker, `adb`, Python/pycryptodome (Linux) or Python, `adb`, Docker
-  Desktop (Windows, via `winget`).
+- Installs Docker, `adb`, `curl`, Python/pycryptodome (Linux) or Python, `adb`,
+  Docker Desktop (Windows, via `winget`). Linux also needs NetworkManager;
+  setup stops with a clear message if `nmcli` is missing.
 - Pulls the ACS images **before** switching the cable to the lab address.
 - Opens the firewall on the cable port only.
 - Sets `192.168.10.1/24`, `never-default`, autoconnect off.
@@ -354,6 +356,7 @@ Always re-run `next` first and read the state. Then:
 | `ADB_PORT=closed`, `UNLOCK_QUEUED=no` | `unlock` (queue → cold boot → wait) |
 | `ADB_PORT=closed`, `UNLOCK_QUEUED=yes` | user cold-boots, then `unlock --wait-only` |
 | `ADB_DEVICE=unauthorized` | user accepts the dialog on the TV |
+| `ADB_PORT=open`, `ADB_DEVICE=no/offline` | `unlock --wait-only` (connect first; the dialog only appears after that) |
 | `ADB_DEVICE=offline` | `adb kill-server`, then `unlock --wait-only` |
 | `CLEAN_HOME=no` after clean | re-run `clean`, then reboot the box |
 | `9007 Invalid parameter value` | stale bad task; `unlock --queue` clears it — do not add parameters |

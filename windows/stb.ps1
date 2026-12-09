@@ -61,6 +61,8 @@ $NbiUrl = 'http://127.0.0.1:7557'
 $StbIp = '192.168.10.2'
 $LabIp = '192.168.10.1'
 $FirewallName = 'Jio STB unlock'
+# Absolute self path so NEXT_COMMAND works even when the agent cannot cd.
+$SelfPath = '"' + $PSCommandPath + '"'
 
 $script:Docker = $null
 $script:Adb = $null
@@ -135,9 +137,18 @@ function Test-WindowsHost {
 }
 
 function Update-Path {
+    # Append the registry PATH without dropping entries the current session
+    # added (conda, mise, a shim directory). Replacing $env:PATH outright can
+    # make a Python found moments ago stop resolving later in the run.
     $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     $user = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $env:PATH = $machine + ';' + $user
+    $parts = @($env:PATH -split ';')
+    if ($machine) { $parts += @($machine -split ';') }
+    if ($user) { $parts += @($user -split ';') }
+
+    $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $clean = foreach ($p in $parts) { if ($p -and $seen.Add($p)) { $p } }
+    $env:PATH = ($clean -join ';')
 }
 
 function Test-TcpPort([string]$ComputerName, [int]$Port, [int]$TimeoutMs = 800) {
@@ -262,7 +273,7 @@ function Set-LabAddress([string]$Alias) {
         Remove-NetRoute -Confirm:$false -ErrorAction SilentlyContinue
 
     New-NetIPAddress -InterfaceAlias $Alias -IPAddress $LabIp -PrefixLength 24 -ErrorAction Stop | Out-Null
-    Set-DnsClientServerAddress -InterfaceAlias $Alias -ServerAddresses @() -ErrorAction SilentlyContinue
+    Set-DnsClientServerAddress -InterfaceAlias $Alias -ResetServerAddresses -ErrorAction SilentlyContinue
 
     Start-Sleep -Seconds 1
     if (-not (Test-LabAddress $Alias)) {
@@ -279,13 +290,21 @@ function Restore-NetworkState {
     if (Test-Path $NetworkStateFile) {
         try { $state = Get-Content -Raw $NetworkStateFile | ConvertFrom-Json } catch { $state = $null }
     }
-    if (-not $alias -and $state) { $alias = $state.alias }
+    if ($state -and $state.alias) { $alias = $state.alias }
     if (-not $alias) {
         $wired = Find-WiredAdapter
         if ($wired) { $alias = $wired.Name }
     }
     if (-not $alias) {
         Write-Note "No Ethernet adapter found; nothing to restore."
+        return
+    }
+
+    # Do not switch an adapter we never touched over to DHCP. With no saved
+    # state and no lab address there is nothing of ours to undo.
+    if (-not $state -and -not (Test-LabAddress $alias)) {
+        Write-Note "Nothing to restore on '$alias' (no saved state and no lab address)."
+        Remove-Item $NetworkStateFile -ErrorAction SilentlyContinue
         return
     }
 
@@ -415,7 +434,10 @@ function Ensure-Docker {
 }
 
 function Invoke-Docker([string[]]$DockerArgs) {
-    & $script:Docker @DockerArgs
+    # Send docker's own output to the host so only the exit code is returned.
+    # Without the redirect the function emits docker's stdout ahead of the code
+    # and `$rc -ne 0` becomes true whenever docker prints anything.
+    & $script:Docker @DockerArgs | Out-Host
     return $LASTEXITCODE
 }
 
@@ -453,7 +475,13 @@ function Find-Python {
         & $exe @pre -c 'import Crypto.Cipher.AES' 2>$null
         $hasAes = ($LASTEXITCODE -eq 0)
 
-        return [pscustomobject]@{ Exe = $exe; Pre = $pre; HasAes = $hasAes }
+        # Store the full path: a later Update-Path must not make a bare name
+        # resolve to a different interpreter.
+        $resolved = $exe
+        $found = Get-Command $exe -ErrorAction SilentlyContinue
+        if ($found -and $found.Source) { $resolved = $found.Source }
+
+        return [pscustomobject]@{ Exe = $resolved; Pre = $pre; HasAes = $hasAes }
     }
     return $null
 }
@@ -496,7 +524,7 @@ function Invoke-Py([string[]]$PyArgs) {
     $all = @()
     if ($script:PyPre) { $all += $script:PyPre }
     $all += $PyArgs
-    & $script:PyExe @all
+    & $script:PyExe @all | Out-Host
     return $LASTEXITCODE
 }
 
@@ -775,17 +803,17 @@ function Show-Next {
     }
     elseif ($docker -eq 'missing' -or $docker -eq 'stopped' -or -not $script:Adb) {
         $nextAction = 'setup'
-        $nextCommand = '.\windows\stb.ps1 setup'
+        $nextCommand = "& $SelfPath setup"
         $nextInstruction = 'Install the missing tools and prepare the direct cable (asks for admin).'
     }
     elseif ($lab -eq 'missing' -or $fw -eq 'missing') {
         $nextAction = 'setup'
-        $nextCommand = '.\windows\stb.ps1 setup'
+        $nextCommand = "& $SelfPath setup"
         $nextInstruction = 'Prepare the PC: firewall and 192.168.10.1 on the Ethernet port (asks for admin).'
     }
     elseif ($nbi -ne 'up') {
         $nextAction = 'start'
-        $nextCommand = '.\windows\stb.ps1 start'
+        $nextCommand = "& $SelfPath start"
         $nextInstruction = 'Start the local ACS server.'
     }
     elseif ($box -ne 'yes') {
@@ -794,21 +822,28 @@ function Show-Next {
     }
     elseif ($adbPort -ne 'open' -and $queued -eq 'yes') {
         $nextAction = 'unlock_wait'
-        $nextCommand = '.\windows\stb.ps1 unlock -WaitOnly'
+        $nextCommand = "& $SelfPath unlock -WaitOnly"
         $nextInstruction = 'The ADB task is queued. Cold-boot the box now: unplug its power, wait 5 seconds, plug it back in. Then run the wait step.'
     }
     elseif ($adbPort -ne 'open') {
         $nextAction = 'unlock'
-        $nextCommand = '.\windows\stb.ps1 unlock -QueueOnly'
+        $nextCommand = "& $SelfPath unlock -QueueOnly"
         $nextInstruction = 'Queue the ADB task, then reboot the box when asked.'
     }
-    elseif ($devState -ne 'device') {
+    elseif ($devState -eq 'unauthorized') {
         $nextAction = 'accept_adb'
         $nextInstruction = "On the TV, tick 'Always allow' and press Allow with the remote."
     }
+    elseif ($devState -ne 'device') {
+        # Port is open but this PC has no transport; connecting is what makes
+        # the TV dialog appear.
+        $nextAction = 'connect'
+        $nextCommand = "& $SelfPath unlock -WaitOnly"
+        $nextInstruction = "ADB is open on the box but this PC is not attached. Run the connect step; if the TV asks, tick 'Always allow' and press Allow."
+    }
     elseif ($clean -ne 'yes') {
         $nextAction = 'clean'
-        $nextCommand = '.\windows\stb.ps1 clean'
+        $nextCommand = "& $SelfPath clean"
         $nextInstruction = 'Install the clean home and disable ads, telemetry and OTA.'
     }
     else {
@@ -950,7 +985,7 @@ function Invoke-Unlock {
             Set-UnlockQueued
             Write-Host ''
             Write-Host 'POWER_CYCLE_NOW=1'
-            Write-Host "NEXT_INSTRUCTION=Unplug the box's power, wait 5 seconds, plug it back in. Then run: .\windows\stb.ps1 unlock -WaitOnly"
+            Write-Host "NEXT_INSTRUCTION=Unplug the box's power, wait 5 seconds, plug it back in. Then run: & $SelfPath unlock -WaitOnly"
             return
         }
     }
@@ -1258,9 +1293,10 @@ function Invoke-Doctor {
         Add-Warn "$StbIp not reachable (cable plugged in? box power-cycled?)"
     }
 
+    $hasDevice = $false
     if ($script:Adb) {
         $devices = @(& $script:Adb devices 2>$null | Where-Object { $_ -match '\sdevice$' })
-        if ($devices.Count -gt 0) { Add-Pass 'adb has an authorised device' }
+        if ($devices.Count -gt 0) { $hasDevice = $true; Add-Pass 'adb has an authorised device' }
         else { Add-Warn 'adb has no authorised device' }
     }
 
@@ -1284,6 +1320,9 @@ function Invoke-Doctor {
     }
     elseif (-not (Test-TcpPort $StbIp 5555)) {
         Write-Host '  .\windows\stb.ps1 unlock'
+    }
+    elseif (-not $hasDevice) {
+        Write-Host '  .\windows\stb.ps1 unlock -WaitOnly'
     }
     else {
         Write-Host '  .\windows\stb.ps1 clean'
