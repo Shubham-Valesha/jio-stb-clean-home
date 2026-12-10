@@ -44,15 +44,20 @@ section "Tools"
 HAVE_DOCKER=no; command -v docker >/dev/null 2>&1 && HAVE_DOCKER=yes
 HAVE_ADB=no;    command -v adb >/dev/null 2>&1 && HAVE_ADB=yes
 HAVE_CURL=no;   command -v curl >/dev/null 2>&1 && HAVE_CURL=yes
-HAVE_NMCLI=no;  command -v nmcli >/dev/null 2>&1 && HAVE_NMCLI=yes
-HAVE_COMPOSE=no; docker compose version >/dev/null 2>&1 && HAVE_COMPOSE=yes
+HAVE_COMPOSE=no; [ -n "$(compose_cmd)" ] && HAVE_COMPOSE=yes
 PY="$(py_bin)"
 HAVE_PYCRYPTO=no; "$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 && HAVE_PYCRYPTO=yes
 
 [ "$HAVE_DOCKER" = yes ] && pass "docker" || fail "docker missing"
 [ "$HAVE_ADB" = yes ] && pass "adb" || fail "adb missing"
 [ "$HAVE_CURL" = yes ] && pass "curl" || fail "curl missing"
-[ "$HAVE_NMCLI" = yes ] && pass "nmcli" || fail "nmcli missing"
+if is_macos; then
+  HAVE_NET=no; command -v networksetup >/dev/null 2>&1 && HAVE_NET=yes
+  [ "$HAVE_NET" = yes ] && pass "networksetup" || fail "networksetup missing"
+else
+  HAVE_NET=no; command -v nmcli >/dev/null 2>&1 && HAVE_NET=yes
+  [ "$HAVE_NET" = yes ] && pass "nmcli" || fail "nmcli missing"
+fi
 [ "$HAVE_COMPOSE" = yes ] && pass "docker compose" || fail "docker compose plugin missing"
 [ "$HAVE_PYCRYPTO" = yes ] && pass "pycryptodome ($PY)" || fail "pycryptodome missing for $PY"
 
@@ -62,21 +67,22 @@ HAVE_PYCRYPTO=no; "$PY" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1 && HAVE_PY
 section "Docker"
 
 DOCKER_UP=no
-GENIEACS_UP=no
-MONGO_UP=no
-if docker info >/dev/null 2>&1; then
+if docker_daemon_up; then
   DOCKER_UP=yes
   pass "daemon reachable"
   for name in genieacs genieacs-mongo; do
-    if docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$name"; then
-      [ "$name" = genieacs ] && GENIEACS_UP=yes || MONGO_UP=yes
+    if docker_run ps --format '{{.Names}}' 2>/dev/null | grep -x "$name" >/dev/null; then
       pass "container $name running"
     else
       warn "container $name not running"
     fi
   done
 else
-  warn "daemon not reachable without sudo (or Docker is stopped)"
+  if is_macos; then
+    warn "daemon not reachable (start Docker Desktop or colima)"
+  else
+    warn "daemon not reachable without sudo (or Docker is stopped)"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -106,23 +112,47 @@ else
   fail "no wired Ethernet interface"
 fi
 
-if nmcli -t -f NAME connection show 2>/dev/null | grep -qxF "$DIRECT_CON"; then
-  PROFILE=present
-  pass "profile $DIRECT_CON exists"
-else
-  warn "profile $DIRECT_CON missing (run setup)"
-fi
-
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
-  if [ -n "$IFACE" ] && ufw status 2>/dev/null | grep -q "on $IFACE"; then
-    UFW_RULE=present
-    pass "ufw allows $IFACE"
+if is_macos; then
+  SVC="$(mac_iface_service "${IFACE:-}" 2>/dev/null || true)"
+  if [ -f "$STATE_DIR/macos-service" ] && [ -n "$SVC" ]; then
+    PROFILE=present
+    pass "service '$SVC' prepared"
   else
-    warn "ufw is active and has no rule for $IFACE"
+    warn "service for $IFACE not prepared (run setup)"
+  fi
+
+  if mac_firewall_enabled; then
+    FW_APP="$(cat "$STATE_DIR/macos-firewall-app" 2>/dev/null || true)"
+    [ -n "$FW_APP" ] || FW_APP="$STATE_DIR/venv/bin/python3"
+    if mac_firewall_allows "$FW_APP"; then
+      UFW_RULE=present
+      pass "macOS firewall allows the Python helper"
+    else
+      warn "macOS firewall is on and does not allow the Python helper"
+    fi
+  else
+    UFW_RULE=inactive
+    pass "macOS firewall inactive"
   fi
 else
-  UFW_RULE=inactive
-  pass "ufw inactive or not installed"
+  if nmcli -t -f NAME connection show 2>/dev/null | grep -xF "$DIRECT_CON" >/dev/null; then
+    PROFILE=present
+    pass "profile $DIRECT_CON exists"
+  else
+    warn "profile $DIRECT_CON missing (run setup)"
+  fi
+
+  if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep "Status: active" >/dev/null; then
+    if [ -n "$IFACE" ] && ufw status 2>/dev/null | grep "on $IFACE" >/dev/null; then
+      UFW_RULE=present
+      pass "ufw allows $IFACE"
+    else
+      warn "ufw is active and has no rule for $IFACE"
+    fi
+  else
+    UFW_RULE=inactive
+    pass "ufw inactive or not installed"
+  fi
 fi
 
 # ---------------------------------------------------------------------------
@@ -131,8 +161,8 @@ fi
 section "Local server"
 
 NBI=down;  curl -s -o /dev/null --max-time 2 "$NBI_URL/devices/" 2>/dev/null && NBI=up
-TLS=down;  ss -ltn 2>/dev/null | grep -q ':8443' && TLS=up
-DHCP=down; ss -lun 2>/dev/null | grep -q ':67 ' && DHCP=up
+TLS=down;  port_listening tcp 8443 && TLS=up
+DHCP=down; port_listening udp 67 && DHCP=up
 HELPER=down; pgrep -f eth_server.py >/dev/null 2>&1 && HELPER=up
 
 [ "$NBI" = up ] && pass "NBI reachable at $NBI_URL" || warn "NBI not reachable (run start)"
@@ -166,7 +196,7 @@ if [ -f "$STATE_DIR/unlock-queued" ]; then
   fi
 fi
 
-if ping -c 1 -W 1 "$STB_IP" >/dev/null 2>&1; then
+if ping_ok "$STB_IP"; then
   BOX_REACHABLE=yes
   pass "$STB_IP answers ping"
   if wait_for_port "$STB_IP" 5555 1; then
@@ -190,7 +220,7 @@ if [ "$HAVE_ADB" = yes ]; then
     [ -n "$MODEL" ] && pass "model $MODEL ($build)"
     if adb -s "$TARGET" shell pm path com.gathin.tvhome >/dev/null 2>&1; then
       home="$(adb -s "$TARGET" shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' 2>/dev/null | tail -1 | tr -d '\r')"
-      if printf '%s' "$home" | grep -q 'com.gathin.tvhome'; then
+      if printf '%s' "$home" | grep 'com.gathin.tvhome' >/dev/null; then
         CLEAN_HOME=yes
         pass "clean home is the default launcher"
       else
@@ -219,10 +249,14 @@ elif [ "$HAVE_DOCKER" = no ] || [ "$HAVE_ADB" = no ] || [ "$HAVE_COMPOSE" = no ]
   NEXT_ACTION=setup
   NEXT_COMMAND="sudo bash $ENTRY setup"
   NEXT_INSTRUCTION="Install the missing tools and set up the direct cable."
-elif [ "$HAVE_NMCLI" = no ]; then
+elif [ "$HAVE_NET" = no ]; then
   NEXT_ACTION=setup
   NEXT_COMMAND="sudo bash $ENTRY setup"
-  NEXT_INSTRUCTION="NetworkManager (nmcli) is required for the direct cable and is missing. Install NetworkManager, then run setup."
+  if is_macos; then
+    NEXT_INSTRUCTION="networksetup is missing (it ships with macOS). Re-run setup."
+  else
+    NEXT_INSTRUCTION="NetworkManager (nmcli) is required for the direct cable and is missing. Install NetworkManager, then run setup."
+  fi
 elif [ "$LAB_ADDRESS" = missing ] || [ "$PROFILE" = missing ] || { [ "$UFW_RULE" = missing ]; }; then
   NEXT_ACTION=setup
   NEXT_COMMAND="sudo bash $ENTRY setup"
@@ -256,7 +290,7 @@ elif [ "$CLEAN_HOME" = no ]; then
   NEXT_COMMAND="bash $ENTRY clean 192.168.10.2:5555"
   NEXT_INSTRUCTION="Install the clean home and disable ads, telemetry and OTA."
 else
-  NEXT_ACTION=done
+  NEXT_ACTION="done"
   NEXT_INSTRUCTION="The box is already cleaned. Nothing else to do."
 fi
 
@@ -264,8 +298,8 @@ fi
 # Output
 # ---------------------------------------------------------------------------
 if [ "$BRIEF" -eq 1 ]; then
-  printf 'PLATFORM=linux\n'
-  for row in "${ROWS[@]}"; do
+  printf 'PLATFORM=%s\n' "$PLATFORM"
+  for row in ${ROWS[@]+"${ROWS[@]}"}; do
     printf 'CHECK %s %s\n' "${row%%|*}" "${row#*|}"
   done
   printf 'SUMMARY pass=%d warn=%d fail=%d\n' "$PASS" "$WARN" "$FAIL"

@@ -73,11 +73,10 @@ if [ "$WAIT_ONLY" -eq 0 ]; then
   "$PY" "$ACS" queue --url "$NBI_URL" --device "$DEVICE"
 
   info "Restarting the ACS so it reloads the task queue"
-  read -r -a DOCKER <<<"$(docker_cmd)"
   # The task is in MongoDB, so a failed restart must not abort the unlock: the
   # box still picks it up at boot. stdin is closed so a passwordless-sudo
   # failure cannot hang the agent.
-  if ! "${DOCKER[@]}" restart genieacs >/dev/null 2>&1 </dev/null; then
+  if ! docker_run restart genieacs >/dev/null 2>&1 </dev/null; then
     warn "Could not restart GenieACS automatically (Docker may need a fresh login). The task is queued and will run at the box's next boot."
   fi
   sleep 6
@@ -123,10 +122,12 @@ if [ "$state" != "device" ]; then
   echo "  Tick 'Always allow' and press Allow with the remote."
   echo
   echo "ACCEPT_ADB=1"
-  for _ in $(seq 1 60); do
+  i=0
+  while [ "$i" -lt 60 ]; do
     sleep 2
     state="$(adb_connect "$TARGET" || true)"
     [ "$state" = "device" ] && break
+    i=$((i + 1))
   done
 fi
 [ "$state" = "device" ] || die "Still '$state'. Re-run: bash scripts/stb.sh unlock --wait-only (or: adb kill-server && adb connect $TARGET)"

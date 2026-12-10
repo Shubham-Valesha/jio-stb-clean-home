@@ -2,8 +2,8 @@
 
 You are the driver. The user is helping with their hands, not their terminal.
 Your job: take a stock **JioFiber set-top box** to an ad-free **CleanYourTV**
-home over one LAN cable, on **Linux or Windows**, without the user having to
-work out a single command.
+home over one LAN cable, on **Linux, macOS or Windows**, without the user having
+to work out a single command.
 
 Read this whole file first. Then run the loop below. Do not improvise commands
 that are not printed by `next`.
@@ -20,6 +20,7 @@ Check where you are:
 | OS | Check |
 |---|---|
 | Linux | `test -f AGENTS.md && echo inside || echo not-inside` |
+| macOS | `test -f AGENTS.md && echo inside || echo not-inside` |
 | Windows | `Test-Path .\AGENTS.md` |
 
 **Linux / macOS / Git Bash:**
@@ -58,7 +59,9 @@ bash /full/path/to/jio-stb-clean-home/scripts/stb.sh next
 ```
 
 You do **not** need to install Docker, Python or `adb` first — the `setup` step
-installs what is missing on both operating systems.
+installs what is missing on Linux, macOS and Windows. On macOS it uses Homebrew,
+so Homebrew itself must already be installed; `setup` prints the one-line
+installer if it is not, and the agent should give that line to the user.
 
 Then continue below.
 
@@ -71,9 +74,10 @@ Start every round with the machine-readable state:
 | OS | Command |
 |---|---|
 | Linux | `bash scripts/stb.sh next` |
+| macOS | `bash scripts/stb.sh next` |
 | Windows | `.\windows\stb.ps1 next` |
 
-On **macOS or any other OS**: stop and tell the user that only Linux and Windows
+On **any other OS**: stop and tell the user that only Linux, macOS and Windows
 are automated. Do not improvise a port.
 
 It prints `KEY=value` lines. Read `NEXT_ACTION`, `NEXT_COMMAND` and
@@ -91,7 +95,7 @@ loop:
   state = next
   if NEXT_ACTION == done:        finish
   if NEXT_ACTION in setup/start/clean/restore:
-      run NEXT_COMMAND           (sudo on Linux, UAC on Windows)
+      run NEXT_COMMAND           (sudo on Linux/macOS, UAC on Windows)
   if NEXT_ACTION == unlock:
       run unlock --queue
       read POWER_CYCLE_NOW -> ask user to power-cycle
@@ -132,9 +136,9 @@ the user. Do not replace either with a guess.
 
 ---
 
-## Linux: root steps
+## Linux and macOS: root steps
 
-`setup`, `start`, `stop`, `cleanup` need root. `scripts/stb.sh` prints
+`setup`, `start`, `stop`, `cleanup` need root on both. `scripts/stb.sh` prints
 `NEED_SUDO=1` and `NEXT_COMMAND=sudo ...` and exits `3` if you run it unprivileged.
 
 - Run the `sudo` line. If the terminal can take a password, let the user type it.
@@ -154,6 +158,20 @@ to click **Yes**. The elevated window pauses so the result stays readable.
 Everything else runs as the normal user. Docker Desktop must be in **Linux
 container** mode; if `next` says `switch_containers`, that is a user click, not a
 command.
+
+## macOS: admin steps
+
+`setup`, `start`, `stop` and `cleanup` need `sudo`, exactly like Linux. The
+script runs Homebrew and Docker as the invoking user (Homebrew refuses root), so
+do not wrap individual brew/docker commands in sudo yourself.
+
+- Docker Desktop (or colima) must be running. `setup` starts it and waits.
+- If the macOS firewall prompts for `python3`, tell the user to click **Allow**.
+  `cleanup` removes the rule `setup` added.
+- If `next` names `bootpd` or `Internet Sharing`, the user must turn Internet
+  Sharing off (System Settings → General → Sharing) before `start`.
+- Do not run `setup` from a root shell without `SUDO_USER`; it needs the normal
+  account to own the venv and the Docker context.
 
 ---
 
@@ -208,7 +226,7 @@ so Jio Store is the only way to install apps.
 
 ---
 
-## Linux commands (behind `scripts/stb.sh`)
+## Linux and macOS commands (behind `scripts/stb.sh`)
 
 | Action | Command |
 |---|---|
@@ -223,6 +241,8 @@ so Jio Store is the only way to install apps.
 | connect | `bash scripts/stb.sh connect` |
 | stop | `sudo bash scripts/stb.sh stop` |
 | cleanup | `sudo bash scripts/stb.sh cleanup` |
+
+The commands are identical on macOS; only the laptop-side implementation differs.
 
 ## Windows commands (behind `windows/stb.ps1`)
 
@@ -246,22 +266,27 @@ so Jio Store is the only way to install apps.
 
 ### 1. Setup (`NEXT_ACTION=setup`)
 
-Linux: `sudo bash scripts/stb.sh setup`
+Linux / macOS: `sudo bash scripts/stb.sh setup`
 Windows: `.\windows\stb.ps1 setup`
 
-- Installs Docker, `adb`, `curl`, Python/pycryptodome (Linux) or Python, `adb`,
-  Docker Desktop (Windows, via `winget`). Linux also needs NetworkManager;
-  setup stops with a clear message if `nmcli` is missing.
+- Linux installs Docker, `adb`, `curl` and Python/pycryptodome through the
+  distro package manager; NetworkManager (`nmcli`) is required for the cable.
+- macOS needs Homebrew already installed. It installs `docker`,
+  `docker-compose`, `android-platform-tools` and `python` as your user, creates
+  `.state/venv` for pycryptodome, and starts Docker Desktop or colima.
+  `networksetup` replaces NetworkManager; the application firewall replaces ufw.
+- Windows installs Python, `adb` and Docker Desktop through `winget`.
 - Pulls the ACS images **before** switching the cable to the lab address.
-- Opens the firewall on the cable port only.
-- Sets `192.168.10.1/24`, `never-default`, autoconnect off.
+- Opens the firewall for the cable only (Linux ufw rule by interface, macOS
+  allowance for the Python helper, Windows rule for the Ethernet adapter).
+- Sets `192.168.10.1/24` with no router/default route.
 
 Checkpoint: `next` shows `LAB_ADDRESS=present`, `FIREWALL` present, Docker
 `ready`.
 
 ### 2. Start (`NEXT_ACTION=start`)
 
-Linux: `sudo bash scripts/stb.sh start`
+Linux / macOS: `sudo bash scripts/stb.sh start`
 Windows: `.\windows\stb.ps1 start`
 
 Starts GenieACS + MongoDB in Docker, then `eth_server.py` (DHCP, DNS, captive
@@ -279,7 +304,7 @@ Checkpoint: `next` shows `BOX_REACHABLE=yes`.
 
 Run the **queue** form first:
 
-Linux: `bash scripts/stb.sh unlock --queue`
+Linux / macOS: `bash scripts/stb.sh unlock --queue`
 Windows: `.\windows\stb.ps1 unlock -QueueOnly`
 
 It deletes stale tasks, queues **only** `Device.JioSTB.USB.USBDebugging=true`,
@@ -288,7 +313,7 @@ and restarts `genieacs` so the queue is reloaded. Then it stops and prints
 
 Tell the user to cold-boot the box again. Then run the **wait** form:
 
-Linux: `bash scripts/stb.sh unlock --wait-only`
+Linux / macOS: `bash scripts/stb.sh unlock --wait-only`
 Windows: `.\windows\stb.ps1 unlock -WaitOnly`
 
 `--queue` records that a task is waiting, so if you re-run `next` before the box
@@ -304,7 +329,7 @@ be separate, and the wait must not block before the user knows what to do.
 
 ### 5. Clean (`NEXT_ACTION=clean`)
 
-Linux: `bash scripts/stb.sh clean 192.168.10.2:5555`
+Linux / macOS: `bash scripts/stb.sh clean 192.168.10.2:5555`
 Windows: `.\windows\stb.ps1 clean`
 
 Installs CleanYourTV, makes it home, removes the stock launcher for user 0,
@@ -315,11 +340,11 @@ CleanYourTV, and every app must still open.
 
 ### 6. Cleanup (`NEXT_ACTION=done`)
 
-Linux: `sudo bash scripts/stb.sh cleanup`
+Linux / macOS: `sudo bash scripts/stb.sh cleanup`
 Windows: `.\windows\stb.ps1 cleanup`
 
 Stops the stack, removes the firewall rule, deletes `jio-stb-direct` (Linux) or
-restores the saved IP/DHCP state (Windows), and re-activates the previous
+restores the saved macOS service configuration, and re-activates the previous
 connection.
 
 Then tell the user to move the cable back to the router.
@@ -347,9 +372,11 @@ Always re-run `next` first and read the state. Then:
 
 | State | Fix |
 |---|---|
-| `IFACE=` empty | user plugs the cable/adapter; Linux can pass `IFACE=enpXsY` |
-| `DOCKER=missing/stopped` | `setup` installs/starts it; Windows: open Docker Desktop once |
+| `IFACE=` empty | user plugs the cable/adapter; Linux can pass `IFACE=enpXsY`, macOS `IFACE=en5` |
+| `DOCKER=missing/stopped` | `setup` installs/starts it; Windows: open Docker Desktop once; macOS: open Docker Desktop or run `colima start` |
 | `DOCKER=windows-containers` | Windows: switch to Linux containers |
+| no DHCP lines, macOS | Internet Sharing (`bootpd`) is on — turn it off in System Settings → General → Sharing |
+| `Homebrew is required` | give the user the installer line printed by `setup`, then re-run it |
 | `LAB_ADDRESS=missing` | `setup` |
 | `NBI=down` | `start`; if it still fails, show the container logs |
 | `BOX_REACHABLE=no` | cable in LAN port, then cold boot |
@@ -366,7 +393,7 @@ Always re-run `next` first and read the state. Then:
 Do not loop more than twice on the same failure. Re-run `next`, and if the state
 did not change, explain the exact line to the user instead of guessing.
 
-Linux logs:
+Linux / macOS logs:
 
 ```bash
 tail -n 40 "vendor/STB-Comprehensive-Guide/Enable DeveloperOptions/eth_server.log"
@@ -385,7 +412,7 @@ Get-Content "$G\tls\pass_front.log" -Tail 40 -Wait
 
 ## Rollback
 
-Linux: `bash scripts/stb.sh restore 192.168.10.2:5555` (box) and `sudo bash scripts/stb.sh cleanup` (laptop)
+Linux / macOS: `bash scripts/stb.sh restore 192.168.10.2:5555` (box) and `sudo bash scripts/stb.sh cleanup` (laptop)
 Windows: `.\windows\stb.ps1 restore` and `.\windows\stb.ps1 cleanup`
 
 The restore puts the stock launcher back, re-enables every package, clears the

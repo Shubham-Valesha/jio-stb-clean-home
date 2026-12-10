@@ -14,6 +14,9 @@ services:
 
   genieacs:
     image: drumsergio/genieacs:1.2.13.2
+    # This image is amd64-only. Pinning the platform lets Apple Silicon (and
+    # arm64 Linux) pull it and run it through Rosetta/qemu emulation.
+    platform: linux/amd64
     container_name: genieacs
     restart: unless-stopped
     depends_on: [mongo]

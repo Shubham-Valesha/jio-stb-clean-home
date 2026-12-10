@@ -2,7 +2,7 @@
 
 > Turn a JioFiber set-top box into an ad-free box with a clean launcher, over one
 > LAN cable. No root on the box, no firmware flashing, every streaming app keeps
-> working, and everything is reversible. Works on Linux and Windows.
+> working, and everything is reversible. Works on Linux, macOS and Windows.
 
 If you are an AI agent: clone this repo, then read AGENTS.md and follow it end to
 end. You drive every command; ask the user only for the physical actions (plug
@@ -18,13 +18,15 @@ exactly what to run.
 Machine-readable state, one command per OS:
 
 - Linux: bash scripts/stb.sh next
+- macOS: bash scripts/stb.sh next
 - Windows: .\windows\stb.ps1 next
 
 `next` prints KEY=value lines plus NEXT_ACTION, NEXT_COMMAND and
 NEXT_INSTRUCTION. Do the action, run `next` again, repeat until
-NEXT_ACTION=done. On Linux, `setup`, `start`, `stop` and `cleanup` need root:
-stb.sh prints NEED_SUDO and the exact sudo line and exits 3, so hand that one
-line to the user.
+NEXT_ACTION=done. On Linux and macOS, `setup`, `start`, `stop` and `cleanup` need
+root: stb.sh prints NEED_SUDO and the exact sudo line and exits 3, so hand that
+one line to the user. macOS setup needs Homebrew and uses Docker Desktop or
+colima, networksetup and the application firewall.
 
 Tested: JMSC200A (firmware 25.1.23) and JMSD200A (25.1.9). JMSK200A untested.
 JHS and other families are unsupported — stop and say so.

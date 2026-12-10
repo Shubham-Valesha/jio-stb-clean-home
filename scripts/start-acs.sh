@@ -14,11 +14,15 @@ if [ -z "$IFACE" ]; then
 fi
 
 has_address "$IFACE" "$LAPTOP_IP" \
-  || die "$IFACE does not have $LAPTOP_IP/24 yet. Run: sudo bash scripts/setup-laptop.sh"
+  || die "$IFACE does not have $LAPTOP_IP/24 yet. Run: sudo bash scripts/stb.sh setup"
+
+if is_macos && pgrep -x bootpd >/dev/null 2>&1; then
+  warn "macOS Internet Sharing (bootpd) is running and will answer DHCP instead of this helper."
+  warn "Turn Internet Sharing off in System Settings > General > Sharing, then re-run."
+fi
 
 info "Starting GenieACS + MongoDB"
-read -r -a DOCKER <<<"$(docker_cmd)"
-"${DOCKER[@]}" compose -f "$COMPOSE_FILE" up -d
+compose_run -f "$COMPOSE_FILE" up -d
 
 info "Restarting the DHCP/DNS/TLS helper"
 pkill -f pass_front.py 2>/dev/null || true

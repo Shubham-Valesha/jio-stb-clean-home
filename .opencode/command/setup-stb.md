@@ -8,15 +8,16 @@ I only touch the box when you ask.
 
 Detect my OS first:
 - Linux: run `bash scripts/stb.sh next`
+- macOS: run `bash scripts/stb.sh next`
 - Windows: run `.\windows\stb.ps1 next`
-- macOS: stop and explain that only Linux and Windows are automated.
+- Anything else: stop and explain that only Linux, macOS and Windows are automated.
 
 Then loop:
 
 1. Read `NEXT_ACTION`, `NEXT_COMMAND` and `NEXT_INSTRUCTION` from `next`.
-2. Run `NEXT_COMMAND` when there is one. On Linux, `setup`, `start`, `stop` and
-   `cleanup` need `sudo`; if you cannot type into the password prompt, give me
-   the exact `NEXT_COMMAND` line and wait.
+2. Run `NEXT_COMMAND` when there is one. On Linux and macOS, `setup`, `start`,
+   `stop` and `cleanup` need `sudo`; if you cannot type into the password prompt,
+   give me the exact `NEXT_COMMAND` line and wait.
 3. For `unlock`: run the queue form, tell me to cold-boot the box, then run the
    wait form. Wait for me to confirm each physical action.
 4. For `connect`, run `NEXT_COMMAND` — it attaches ADB, which is what makes the

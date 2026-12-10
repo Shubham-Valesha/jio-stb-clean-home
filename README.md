@@ -35,8 +35,8 @@ You only do four things:
 3. **Accept the ADB dialog** on the TV once — tick **Always allow**, press **Allow**.
 4. **Move the cable back** to your router when the agent says the box is done.
 
-That is it. Nothing to install yourself first. It works on **Linux** and
-**Windows**, and every step is reversible.
+That is it. Nothing to install yourself first. It works on **Linux**, **macOS**
+and **Windows**, and every step is reversible.
 
 > Prefer to run it by hand? Skip to [The 60-second version](#the-60-second-version)
 > — the agent runs exactly those commands.
@@ -64,6 +64,9 @@ sudo bash scripts/stb.sh cleanup
 That is the whole thing. Everything below is detail, checkpoints, and what to do
 when a step misbehaves.
 
+On **macOS**, the commands are the same as Linux; the first `setup` uses Homebrew
+and needs Homebrew installed — see [macOS](#macos).
+
 On **Windows**, the same steps are `.\windows\stb.ps1 setup`, `start`, `unlock`,
 `clean`, `cleanup` — see [Windows](#windows).
 
@@ -81,6 +84,7 @@ On **Windows**, the same steps are `.\windows\stb.ps1 setup`, `start`, `unlock`,
 - [Is my box supported?](#is-my-box-supported)
 - [What you need](#what-you-need)
   - [Windows](#windows)
+  - [macOS](#macos)
 - [Step by step](#step-by-step)
   - [1. Prepare the laptop](#step-1-prepare-the-laptop)
   - [2. Start the local server](#step-2-start-the-local-server)
@@ -144,8 +148,8 @@ plain-language `NEXT_INSTRUCTION`. The agent does the action, re-runs `next`, an
 repeats until `NEXT_ACTION=done`. `doctor` is the same check in prose, for you.
 
 ```bash
-bash scripts/stb.sh next            # Linux: machine-readable state
-bash scripts/stb.sh doctor          # Linux: the same thing, for a human
+bash scripts/stb.sh next            # Linux / macOS: machine-readable state
+bash scripts/stb.sh doctor          # Linux / macOS: the same thing, for a human
 ```
 
 ```powershell
@@ -183,8 +187,9 @@ to stay clean.
 ## What you need
 
 - [ ] A **Linux laptop** with NetworkManager (Arch, Debian/Ubuntu, Fedora, openSUSE),
-      **or a Windows 10/11 laptop** with Docker Desktop.
-- [ ] **Docker** — the setup script installs it if missing.
+      **a macOS laptop** with Homebrew, **or a Windows 10/11 laptop** with Docker Desktop.
+- [ ] **Docker** — the setup script installs it if missing (Docker Desktop or,
+      on macOS, colima).
 - [ ] **Internet on the laptop** — Wi-Fi is easiest, because the cable is about to
       be used by the box. The script pulls the Docker images before switching the
       cable, so a wired-only laptop also works.
@@ -192,12 +197,11 @@ to stay clean.
 - [ ] The box, its **12 V power adapter**, and its **remote**.
 - [ ] ~15 minutes, and **two power cycles**.
 
-macOS is not covered yet.
-
 ### Before you start
 
 ```bash
-nmcli device status      # note the "ethernet" device, e.g. enp2s0
+nmcli device status      # Linux: note the "ethernet" device, e.g. enp2s0
+networksetup -listallhardwareports   # macOS: note the Device, e.g. en5
 docker compose version
 adb version
 bash scripts/stb.sh doctor   # optional: checks everything below for you
@@ -210,8 +214,8 @@ Get-NetAdapter            # note the wired adapter's Name
 .\windows\stb.ps1 doctor
 ```
 
-If something is missing, the setup script installs it (including on Windows,
-through `winget`).
+If something is missing, the setup script installs it (on Windows through
+`winget`, on macOS through Homebrew).
 
 > **Never run the setup with the cable plugged into your router.** It puts a
 > static address on that port. The script only creates and edits its own profile,
@@ -242,9 +246,9 @@ From PowerShell in the repo folder:
 You can also double-click `windows\stb.cmd` for this help, or run
 `windows\stb.cmd setup` from `cmd.exe`.
 
-The Linux and Windows commands line up exactly:
+The Linux, macOS and Windows commands line up exactly:
 
-| Step | Linux | Windows |
+| Step | Linux / macOS | Windows |
 |---|---|---|
 | Check everything | `bash scripts/stb.sh doctor` | `.\windows\stb.ps1 doctor` |
 | Machine-readable state | `bash scripts/stb.sh next` | `.\windows\stb.ps1 next` |
@@ -265,8 +269,6 @@ Things worth knowing:
 - It refuses to run if Docker Desktop is in Windows-container mode.
 - WSL2 is not used for the helper: DHCP and DNS have to answer on the physical
   Ethernet port, so the helper runs as a normal Windows process.
-- macOS is not covered yet. The Python helpers run there, but the network setup
-  would need a separate `networksetup` script.
 
 > **The same warning applies:** plug the cable into the box, not into your
 > router, before running `setup`.
@@ -297,14 +299,81 @@ port, the box checking in, and ADB over the cable. A Windows laptop, or a
 Windows VM with a USB-to-Ethernet adapter passed through, is the only way to
 exercise those.
 
+### macOS
+
+Yes — macOS is supported natively through the same `scripts/stb.sh` interface.
+The shell scripts are shared; only the laptop-side plumbing differs:
+`networksetup` replaces NetworkManager, the application firewall replaces ufw,
+and Docker Desktop (or colima) replaces a systemd service.
+
+**What it needs:** macOS with a [Homebrew](https://brew.sh) that still supports
+your release (typically the last three major versions; `setup` prints the
+one-line installer if it is missing), an
+Ethernet port or USB-to-Ethernet adapter. `setup` installs `docker`,
+`docker-compose`, `android-platform-tools` and `python` through Homebrew, creates
+a small Python venv under `.state/` for `pycryptodome` (Homebrew Python is
+externally managed), and starts Docker Desktop or colima. **Do not run Homebrew
+as root**; the script drops back to your user automatically.
+
+From the repo folder:
+
+```bash
+sudo bash scripts/stb.sh setup      # tools, images, firewall, 192.168.10.1
+sudo bash scripts/stb.sh start
+bash scripts/stb.sh unlock          # cold-boot the box when it asks
+bash scripts/stb.sh clean
+sudo bash scripts/stb.sh cleanup    # DHCP and firewall restored
+```
+
+Things worth knowing:
+
+- `setup` needs `sudo`. It finds the cable's service with
+  `networksetup -listnetworkserviceorder`, saves the current DHCP/manual
+  configuration, DNS servers and IPv6 mode, then sets `192.168.10.1/24` with no
+  router and no DNS, so the port never becomes your internet. `cleanup` puts the
+  saved configuration back.
+- If the macOS firewall is on, `setup` allows incoming connections for the
+  `python3` that runs the DHCP/DNS/TLS helper, and `cleanup` removes that entry.
+  If you see the "Do you want the application python3 to accept incoming
+  network connections?" dialog, click **Allow**.
+- macOS Internet Sharing (`bootpd`) also answers DHCP. Turn it off in
+  **System Settings → General → Sharing** before `start`; `doctor` and `start`
+  warn if it is running.
+- The Docker engine must be running. `setup` starts Docker Desktop if it is
+  installed, otherwise it uses colima; `docker info` is the check `doctor` uses.
+- On Apple Silicon the GenieACS image is amd64-only. The compose file pins that
+  platform: Docker Desktop runs it through Rosetta (Settings → General → *Use
+  Rosetta for x86_64/amd64 emulation*), and `setup` enables amd64 emulation
+  inside colima before pulling. If the `genieacs` container will not start,
+  install Docker Desktop or run `colima start --arch x86_64`.
+- The lab link and every step after `start` are identical to Linux: the box gets
+  `192.168.10.2`, the helper answers DHCP/DNS on the cable, and ADB comes up the
+  same way.
+
+Two checks need no box, no cable and no admin:
+
+```bash
+bash scripts/stb.sh doctor              # tools, cable service, firewall, Docker
+bash scripts/tests/macos-net-test.sh    # the networksetup parsers, with stubs
+```
+
+CI runs those plus Bash 3.2 syntax and the entry points on a real `macos-latest`
+runner — see [`.github/workflows/macos.yml`](.github/workflows/macos.yml).
+
+What still needs real hardware: the same four physical bits as Windows — DHCP/DNS
+answering on the cable, the box checking in, the TLS front-end being accepted, and
+ADB over the cable.
+
 ---
 
 ## Step by step
 
 Each step has a **checkpoint**. Do not move on until it passes.
 
-> The commands below are the Linux ones. On Windows, every step is the same but
-> the command is `.\windows\stb.ps1 <action>` — see the table in [Windows](#windows).
+> The commands below are the Linux ones, and macOS uses the same `scripts/stb.sh`
+> commands (with `sudo` on `setup`, `start`, `stop` and `cleanup`). On Windows,
+> every step is the same but the command is `.\windows\stb.ps1 <action>` — see the
+> table in [Windows](#windows).
 
 ### Step 1: Prepare the laptop
 
@@ -528,8 +597,9 @@ Move the cable from the laptop to your **router** (the box end stays), then:
 sudo bash scripts/stb.sh cleanup
 ```
 
-It stops the server, removes the firewall rule, deletes `jio-stb-direct`, and
-re-activates whatever wired profile was active before.
+It stops the server, removes the firewall rule, deletes `jio-stb-direct` (Linux)
+or restores the saved macOS service configuration, and re-activates whatever wired
+profile was active before.
 
 **Checkpoint:** your laptop's wired networking is back to normal, and the box has
 internet again.
@@ -541,7 +611,7 @@ internet again.
 Run this first — it checks the whole chain and tells you the next command:
 
 ```bash
-bash scripts/stb.sh doctor      # Linux
+bash scripts/stb.sh doctor      # Linux / macOS
 ```
 
 ```powershell
@@ -553,13 +623,17 @@ bash scripts/stb.sh doctor      # Linux
 | `No wired Ethernet interface found` | no cable/adapter | plug in, or set `IFACE=` |
 | `No wired Ethernet adapter found` | no cable/adapter (Windows) | plug in, or pass `-InterfaceAlias "Ethernet"` |
 | setup dies at `docker compose pull` | no internet | connect Wi-Fi, re-run |
-| `does not have 192.168.10.1/24` | profile not active | `sudo nmcli connection up jio-stb-direct` |
-| `Docker Desktop is not running` | Docker not started | open Docker Desktop; finish WSL 2 setup if asked |
+| `does not have 192.168.10.1/24` | profile not active | `sudo nmcli connection up jio-stb-direct` (Linux) / re-run `setup` (macOS) |
+| `Homebrew is required` (macOS) | Homebrew not installed | run the one-line installer printed by `setup`, then re-run it |
+| `Could not find the macOS network service` | adapter disabled or renamed | enable it in System Settings → Network, or pass `IFACE=enX` |
+| `Docker is installed but its engine is not running` (macOS) | daemon stopped | open Docker Desktop, or run `colima start`, then re-run `setup` |
+| `Docker Desktop is not running` (Windows) | Docker not started | open Docker Desktop; finish WSL 2 setup if asked |
 | `Docker Desktop is using Windows containers` | wrong container mode | right-click the tray icon → *Switch to Linux containers* |
-| `UDP 67 is held by ...` | another DHCP server (often ICS) | stop Internet Connection Sharing, or disable it for that adapter |
+| `UDP 67 is held by ...` / no DHCP lines | Internet Sharing (`bootpd`) on macOS, or ICS on Windows | turn Internet Sharing off; stop Internet Connection Sharing or disable it for that adapter |
 | no DHCP lines after boot | wrong port, or not power-cycled by the plug | check LAN port, unplug 5 s |
-| DHCP but no DNS | firewall | `sudo ufw status`, re-run setup |
+| DHCP but no DNS | firewall | `sudo ufw status` (Linux), or allow `python3` incoming connections (macOS), re-run setup |
 | DNS but no `Inform` | box cached the old server, or TLS rejected | power-cycle again; check the log for certificate errors |
+| `python3 wants to accept incoming connections` (macOS) | application firewall prompt | click **Allow**; `cleanup` removes the entry afterwards |
 | `unlock-adb.sh` says no box checked in | the box never Informed | boot it while the server is running |
 | ADB port is open but no device is attached | this PC has no adb transport, so the TV dialog cannot appear | `bash scripts/stb.sh unlock --wait-only` (Windows: `.\windows\stb.ps1 unlock -WaitOnly`) |
 | ADB port never opens | task missed the boot | re-run `unlock-adb.sh`, power-cycle |
@@ -764,6 +838,16 @@ needs Docker Desktop in Linux-container mode, sets `192.168.10.1/24` with
 </details>
 
 <details>
+<summary><b>Does it work on a Mac?</b></summary>
+
+Yes. The same `scripts/stb.sh` steps run on macOS; `setup` uses Homebrew,
+`networksetup` and the application firewall instead of NetworkManager and ufw,
+and starts Docker Desktop or colima. See [macOS](#macos). The only requirement is
+Homebrew, because Docker, `adb` and Python come from it.
+
+</details>
+
+<details>
 <summary><b>Can I use a Raspberry Pi instead of a laptop?</b></summary>
 
 Yes, if it runs Docker and can do the DHCP/DNS/TLS part. The scripts assume
@@ -819,6 +903,12 @@ The Windows port (`windows/stb.ps1`) is a PowerShell translation of the same
 procedure: same lab addresses, same one-task rule, same package list. It is
 newer than the Linux scripts, so if a Windows-specific step misbehaves,
 `.\windows\stb.ps1 doctor` names the broken link in the chain.
+
+The macOS port keeps the same Bash entry point and swaps only the laptop side:
+Homebrew for packages, `networksetup` for the cable, `socketfilterfw` for the
+firewall, Docker Desktop/colima for the engine, and a `.state/venv` so
+`pycryptodome` works with Homebrew's PEP 668 Python. `bash scripts/stb.sh doctor`
+names a missing link the same way.
 
 ### Let opencode drive it
 

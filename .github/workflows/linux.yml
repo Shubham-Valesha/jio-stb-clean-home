@@ -28,12 +28,16 @@ jobs:
       - name: Shell and Python syntax
         shell: bash
         run: |
-          for f in scripts/*.sh; do
+          for f in scripts/*.sh scripts/tests/*.sh; do
             bash -n "$f"
             echo "  ok $f"
           done
           python3 -m py_compile scripts/acs.py scripts/check-docs.py
           echo 'python: OK'
+
+      - name: macOS network parsers (shared shell code)
+        shell: bash
+        run: bash scripts/tests/macos-net-test.sh
 
       - name: shellcheck (errors only)
         shell: bash

@@ -1,0 +1,94 @@
+name: macOS
+
+on:
+  push:
+    paths:
+      - 'scripts/**'
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'llms.txt'
+      - '.github/workflows/macos.yml'
+  pull_request:
+    paths:
+      - 'scripts/**'
+      - 'AGENTS.md'
+      - 'README.md'
+      - 'llms.txt'
+      - '.github/workflows/macos.yml'
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    name: Bash 3.2 syntax, parsers, entry points, docs
+    runs-on: macos-latest
+
+    # The scripts must work under the /bin/bash 3.2 that macOS ships, so every
+    # step runs through it instead of the runner's Homebrew bash.
+    defaults:
+      run:
+        shell: /bin/bash -eo pipefail {0}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bash 3.2 and Python syntax
+        run: |
+          for f in scripts/*.sh scripts/tests/*.sh; do
+            /bin/bash -n "$f"
+            echo "  ok $f"
+          done
+          python3 -m py_compile scripts/acs.py scripts/check-docs.py
+          echo 'python: OK'
+
+      - name: macOS network parsers
+        run: /bin/bash scripts/tests/macos-net-test.sh
+
+      - name: Entry points
+        run: |
+          /bin/bash scripts/stb.sh help
+          /bin/bash scripts/stb.sh help | grep -q 'next'
+
+          out="$(/bin/bash scripts/stb.sh next || true)"
+          echo "$out"
+          echo "$out" | grep -q '^PLATFORM=macos'
+          echo "$out" | grep -q '^NEXT_ACTION='
+          echo "$out" | grep -q '^NEXT_INSTRUCTION='
+
+          # doctor must reach its summary on a runner with no Docker engine or
+          # box attached; it reports warns, not a crash.
+          /bin/bash scripts/stb.sh doctor > doctor.txt 2>&1 || true
+          cat doctor.txt
+          grep -Eq '[0-9]+ pass, [0-9]+ warn, [0-9]+ fail' doctor.txt
+
+      - name: Root guard is agent-friendly
+        run: |
+          set +e
+          out="$(/bin/bash scripts/stb.sh setup 2>&1)"
+          code=$?
+          set -e
+          echo "$out"
+          echo "$code"
+          [ "$code" -eq 3 ]
+          echo "$out" | grep -q '^NEED_SUDO=1'
+          # The command must be absolute so it works from any working directory.
+          echo "$out" | grep -Eq '^NEXT_COMMAND=sudo bash /.+/scripts/stb\.sh setup$'
+
+      - name: Queued-task marker
+        run: |
+          # A queued ADB task must be visible to `next`, and a stale marker must
+          # not wedge the loop.
+          out="$(/bin/bash scripts/stb.sh next || true)"
+          echo "$out" | grep -q '^UNLOCK_QUEUED=no'
+
+          mkdir -p .state
+          date +%s > .state/unlock-queued
+          out="$(/bin/bash scripts/stb.sh next || true)"
+          echo "$out" | grep -q '^UNLOCK_QUEUED=yes'
+
+          echo 1 > .state/unlock-queued
+          out="$(/bin/bash scripts/stb.sh next || true)"
+          echo "$out" | grep -q '^UNLOCK_QUEUED=no'
+          [ ! -f .state/unlock-queued ]
+
+      - name: Docs links
+        run: python3 scripts/check-docs.py

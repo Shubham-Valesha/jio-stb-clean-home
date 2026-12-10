@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# One entry point for every Linux step. Mirrors windows/stb.ps1 so an agent only
-# has to learn one vocabulary:
+# One entry point for every Linux and macOS step. Mirrors windows/stb.ps1 so an
+# agent only has to learn one vocabulary:
 #
 #   doctor  start  stop  unlock  clean  restore  connect  cleanup  next  help
 #
@@ -58,10 +58,10 @@ case "$ACTION" in
   help|-h|--help) usage; exit 0 ;;
   next)   exec bash "$HERE/doctor.sh" --brief ;;
   doctor) exec bash "$HERE/doctor.sh" "$@" ;;
-  setup)  need_root; exec bash "$HERE/setup-laptop.sh" "$@" ;;
-  start)  need_root; exec bash "$HERE/start-acs.sh" "$@" ;;
-  stop)   need_root; exec bash "$HERE/stop-acs.sh" "$@" ;;
-  cleanup) need_root; exec bash "$HERE/cleanup.sh" "$@" ;;
+  setup)  need_root "$@"; exec bash "$HERE/setup-laptop.sh" "$@" ;;
+  start)  need_root "$@"; exec bash "$HERE/start-acs.sh" "$@" ;;
+  stop)   need_root "$@"; exec bash "$HERE/stop-acs.sh" "$@" ;;
+  cleanup) need_root "$@"; exec bash "$HERE/cleanup.sh" "$@" ;;
   unlock) exec bash "$HERE/unlock-adb.sh" "$@" ;;
   clean)
     has_target "$@" || set -- "$@" "192.168.10.2:5555"

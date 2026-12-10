@@ -10,6 +10,13 @@ set -euo pipefail
 source "$(dirname "$0")/lib.sh"
 require_root
 
+# macOS uses Homebrew + Docker Desktop/colima + networksetup, a different
+# enough world to live in its own helper file.
+if is_macos; then
+  mac_setup
+  exit $?
+fi
+
 # The whole direct-link setup is NetworkManager-based. Fail early with a
 # readable message instead of dying inside `nmcli connection add`.
 command -v nmcli >/dev/null 2>&1 \
@@ -98,11 +105,10 @@ if carries_default_route "$IFACE"; then
   warn "This wired port is currently your internet uplink."
   warn "Images are pulled now, before the port is switched to the lab address."
 fi
-read -r -a DOCKER <<<"$(docker_cmd)"
-"${DOCKER[@]}" compose -f "$COMPOSE_FILE" pull
+compose_run -f "$COMPOSE_FILE" pull
 
 info "Opening the firewall on $IFACE only"
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q "Status: active"; then
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep "Status: active" >/dev/null; then
   ufw allow in on "$IFACE" comment 'Jio STB unlock' >/dev/null
   ok "ufw: allow in on $IFACE"
 else
@@ -113,7 +119,7 @@ info "Creating the direct-link profile '$DIRECT_CON' (192.168.10.1/24)"
 mkdir -p "$STATE_DIR"
 active_conn_for "$IFACE" > "$STATE_DIR/previous-conn" || true
 
-if nmcli -t -f NAME connection show | grep -qxF "$DIRECT_CON"; then
+if nmcli -t -f NAME connection show | grep -xF "$DIRECT_CON" >/dev/null; then
   nmcli connection modify "$DIRECT_CON" \
     ifname "$IFACE" ipv4.method manual ipv4.addresses "$LAPTOP_IP/24" \
     ipv4.never-default yes ipv4.dns "" ipv6.method disabled \
@@ -129,6 +135,7 @@ nmcli connection up "$DIRECT_CON" >/dev/null 2>&1 || true
 has_address "$IFACE" "$LAPTOP_IP" \
   || die "Could not put $LAPTOP_IP on $IFACE. Is the cable plugged in?"
 
+own_state_for_user
 ok "$IFACE is now $LAPTOP_IP/24 (this is a lab address, not your router's)"
 echo
 echo "Next:  sudo bash scripts/start-acs.sh"

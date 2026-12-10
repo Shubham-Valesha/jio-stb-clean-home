@@ -4,7 +4,8 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "$LIB_DIR/.." && pwd)"
 GUIDE_DIR="$REPO_ROOT/vendor/STB-Comprehensive-Guide/Enable DeveloperOptions"
 COMPOSE_FILE="$GUIDE_DIR/tls/docker-compose.yml"
 LAUNCHER_DIR="$REPO_ROOT/vendor/STB-Comprehensive-Guide/Custom Launcher"
@@ -12,7 +13,44 @@ STATE_DIR="$REPO_ROOT/.state"
 NBI_URL="${NBI_URL:-http://127.0.0.1:7557}"
 STB_IP="${STB_IP:-192.168.10.2}"
 LAPTOP_IP="192.168.10.1"
+SUBNET_MASK="255.255.255.0"
 DIRECT_CON="jio-stb-direct"
+
+PLATFORM="unknown"
+case "$(uname -s)" in
+  Linux)  PLATFORM="linux" ;;
+  Darwin) PLATFORM="macos" ;;
+esac
+is_macos() { [ "$PLATFORM" = "macos" ]; }
+is_linux() { [ "$PLATFORM" = "linux" ]; }
+
+# sudo on macOS hands scripts a minimal PATH that misses Homebrew and
+# /usr/local/bin, so docker, adb and python3 would disappear. Put them back.
+if is_macos; then
+  for _dir in /opt/homebrew/bin /usr/local/bin; do
+    case ":$PATH:" in
+      *":$_dir:"*) ;;
+      *) PATH="$_dir:$PATH" ;;
+    esac
+  done
+  # setup records the real Homebrew prefix here (custom prefixes are rare, but
+  # then docker/adb would otherwise vanish again under sudo).
+  if [ -f "$STATE_DIR/macos-path" ]; then
+    _dir="$(tr -d '\n' < "$STATE_DIR/macos-path")"
+    if [ -n "$_dir" ] && [ -d "$_dir" ]; then
+      PATH="$_dir:$PATH"
+    fi
+  fi
+  export PATH
+  unset _dir
+fi
+
+# The macOS Docker engine belongs to the logged-in user: a command run under
+# sudo must drop back to that user, or it cannot see the Docker context/socket.
+DOCKER_USER=""
+if is_macos && [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+  DOCKER_USER="$SUDO_USER"
+fi
 
 info()  { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 ok()    { printf '\033[1;32m  ok\033[0m %s\n' "$*"; }
@@ -27,9 +65,14 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "Missing '$1'. Install it first, then retry."
 }
 
-# First wired Ethernet interface reported by NetworkManager (falls back to sysfs).
+# First wired Ethernet interface reported by NetworkManager (Linux) or
+# networksetup (macOS). USB-to-Ethernet adapters count on both.
 wired_iface() {
   local i
+  if is_macos; then
+    mac_wired_iface
+    return
+  fi
   if command -v nmcli >/dev/null 2>&1; then
     for i in $(nmcli -t -f DEVICE,TYPE device status 2>/dev/null | awk -F: '$2=="ethernet"{print $1}'); do
       printf '%s\n' "$i"; return 0
@@ -43,21 +86,37 @@ wired_iface() {
   return 1
 }
 
-# Name of the NetworkManager profile currently bound to an interface (may be empty).
+# Name of the connection/profile currently bound to an interface (may be empty).
 active_conn_for() {
   local iface="$1"
+  if is_macos; then
+    mac_iface_service "$iface"
+    return
+  fi
   nmcli -t -f GENERAL.CONNECTION device show "$iface" 2>/dev/null | cut -d: -f2-
 }
 
 has_address() {
   local iface="$1" addr="$2"
-  ip -4 addr show "$iface" 2>/dev/null | grep -q "inet ${addr}/"
+  # grep without -q: under `set -o pipefail`, exiting early can SIGPIPE the
+  # producer and turn a match into a false negative.
+  if is_macos; then
+    ifconfig "$iface" 2>/dev/null | grep "inet ${addr} " >/dev/null
+  else
+    ip -4 addr show "$iface" 2>/dev/null | grep "inet ${addr}/" >/dev/null
+  fi
 }
 
 # True when the interface currently carries the default route (i.e. it is our internet).
 carries_default_route() {
   local iface="$1"
-  ip route show default 2>/dev/null | grep -q "dev ${iface}\b"
+  if is_macos; then
+    local active
+    active="$(route -n get default 2>/dev/null | awk '/interface: /{print $2; exit}')"
+    [ "$active" = "$iface" ]
+    return
+  fi
+  ip route show default 2>/dev/null | grep "dev ${iface}\b" >/dev/null
 }
 
 # Print the leading comment block of a script as its help text.
@@ -65,9 +124,33 @@ usage_block() {
   awk 'NR>1 && /^#/ { sub(/^# ?/, ""); print; next } NR>1 { exit }' "$1"
 }
 
-# Pick a Python that can actually import pycryptodome. Users with mise, pyenv or
-# asdf often have a `python3` shim that cannot see the system packages.
+# Pick a Python that can actually import pycryptodome. On macOS a `.state/venv`
+# created by setup is preferred, because Homebrew Python is PEP 668 managed and
+# users with mise/pyenv often have a `python3` shim that cannot see packages.
 py_bin() {
+  local c
+  if is_macos; then
+    if [ -x "$STATE_DIR/venv/bin/python3" ] \
+      && "$STATE_DIR/venv/bin/python3" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1; then
+      printf '%s\n' "$STATE_DIR/venv/bin/python3"
+      return 0
+    fi
+    for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 python3 /usr/bin/python3; do
+      if command -v "$c" >/dev/null 2>&1 \
+        && "$c" -c 'import Crypto.Cipher.AES' >/dev/null 2>&1; then
+        printf '%s\n' "$c"
+        return 0
+      fi
+    done
+    for c in /opt/homebrew/bin/python3 /usr/local/bin/python3 python3 /usr/bin/python3; do
+      if command -v "$c" >/dev/null 2>&1; then
+        printf '%s\n' "$c"
+        return 0
+      fi
+    done
+    printf 'python3\n'
+    return 0
+  fi
   if /usr/bin/python3 -c 'import Crypto.Cipher.AES' >/dev/null 2>&1; then
     printf '/usr/bin/python3\n'
   elif python3 -c 'import Crypto.Cipher.AES' >/dev/null 2>&1; then
@@ -79,11 +162,61 @@ py_bin() {
   fi
 }
 
-docker_cmd() {
-  if docker info >/dev/null 2>&1; then
-    printf 'docker\n'
+# Absolute path to a command. `sudo -u` resets PATH, so a bare name like
+# `docker` may not resolve when a root script drops back to the user.
+command_path() {
+  command -v "$1" 2>/dev/null || printf '%s\n' "$1"
+}
+
+# Run the Docker CLI with the right privileges on each OS. Linux falls back to
+# sudo when the daemon is root-only; macOS never runs Docker as root.
+docker_run() {
+  if is_macos; then
+    local bin
+    bin="$(command_path docker)"
+    if [ -n "$DOCKER_USER" ]; then
+      sudo -u "$DOCKER_USER" -H "$bin" "$@"
+    else
+      "$bin" "$@"
+    fi
+    return
+  fi
+  if [ "$(id -u)" -eq 0 ] || docker info >/dev/null 2>&1; then
+    docker "$@"
   else
-    printf 'sudo docker\n'
+    sudo docker "$@"
+  fi
+}
+
+# Docker Compose can be the v2 plugin (`docker compose`) or the standalone
+# binary (`docker-compose`), which is what a Homebrew setup often gives you.
+compose_cmd() {
+  if docker compose version >/dev/null 2>&1; then
+    printf 'docker compose\n'
+  elif command -v docker-compose >/dev/null 2>&1; then
+    printf 'docker-compose\n'
+  fi
+}
+
+compose_run() {
+  if docker_run compose version >/dev/null 2>&1; then
+    docker_run compose "$@"
+    return
+  fi
+  if [ -n "$DOCKER_USER" ]; then
+    sudo -u "$DOCKER_USER" -H "$(command_path docker-compose)" "$@"
+  elif [ "$(id -u)" -eq 0 ] || docker info >/dev/null 2>&1; then
+    docker-compose "$@"
+  else
+    sudo docker-compose "$@"
+  fi
+}
+
+docker_daemon_up() {
+  if is_macos; then
+    docker_run info >/dev/null 2>&1
+  else
+    docker info >/dev/null 2>&1
   fi
 }
 
@@ -96,10 +229,25 @@ adb_connect() {
   adb devices -l | awk -v t="$target" '$1==t {print $2}'
 }
 
+# True when a TCP port accepts a connection. macOS nc wants -G (seconds) for
+# the connect timeout; Linux nc uses -w. Neither platform has GNU timeout.
+port_open() {
+  local host="$1" port="$2"
+  if command -v nc >/dev/null 2>&1; then
+    if is_macos; then
+      nc -z -G 1 "$host" "$port" >/dev/null 2>&1
+    else
+      nc -z -w 1 "$host" "$port" >/dev/null 2>&1
+    fi
+  else
+    (exec 3<>"/dev/tcp/$host/$port") >/dev/null 2>&1
+  fi
+}
+
 wait_for_port() {
   local host="$1" port="$2" timeout="${3:-300}" i=0
   while [ "$i" -lt "$timeout" ]; do
-    if timeout 1 bash -c "cat < /dev/null > /dev/tcp/$host/$port" 2>/dev/null; then
+    if port_open "$host" "$port"; then
       return 0
     fi
     i=$((i + 1))
@@ -107,3 +255,47 @@ wait_for_port() {
   done
   return 1
 }
+
+# True when a TCP/UDP socket is listening. Uses netstat on macOS because lsof
+# without root cannot see the root-owned DHCP/DNS helper.
+port_listening() {
+  local proto="$1" port="$2"
+  if is_macos; then
+    if [ "$proto" = "udp" ]; then
+      netstat -an -p udp 2>/dev/null | grep -E "[.:]${port}[[:space:]]" >/dev/null
+    else
+      netstat -an -p tcp 2>/dev/null | grep -E "[.:]${port}[[:space:]].*LISTEN" >/dev/null
+    fi
+    return
+  fi
+  if [ "$proto" = "udp" ]; then
+    ss -lun 2>/dev/null | grep ":$port " >/dev/null
+  else
+    ss -ltn 2>/dev/null | grep ":$port " >/dev/null
+  fi
+}
+
+# macOS ping wants -t (overall timeout in seconds); Linux uses -W (per-packet,
+# also seconds). Neither platform has GNU timeout.
+ping_ok() {
+  local host="$1"
+  if is_macos; then
+    ping -c 1 -t 2 "$host" >/dev/null 2>&1
+  else
+    ping -c 1 -W 1 "$host" >/dev/null 2>&1
+  fi
+}
+
+# Root-created state files must stay writable by the user who runs unlock/clean
+# later, otherwise the queued-task marker cannot be written.
+own_state_for_user() {
+  local user="${SUDO_USER:-}"
+  [ -n "$user" ] && [ "$user" != "root" ] || return 0
+  [ -d "$STATE_DIR" ] || return 0
+  chown -R "$user" "$STATE_DIR" 2>/dev/null || true
+}
+
+if is_macos; then
+  # shellcheck source=scripts/macos.sh
+  . "$LIB_DIR/macos.sh"
+fi
