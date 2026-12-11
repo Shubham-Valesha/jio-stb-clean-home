@@ -1,0 +1,31 @@
+# Box package manifest — the single source for every script that touches
+# packages.
+#
+# Read by scripts/jio-*.sh, windows/stb.ps1 and scripts/check-docs.py. Do not
+# copy these names into a script or a document; reference this file instead.
+#
+# group  package
+# -----  -------
+# core   disabled by `clean`: ads, analytics, telemetry, diagnostics, OTA
+# strict additionally disabled by `clean --strict`: Jio Store and promo apps
+#
+# `restore` re-enables every package listed here.
+
+core    com.jio.stbadservice
+core    com.jio.bioscopecontentservice
+core    com.jio.systemstats
+core    com.rjil.podlogservice
+core    com.jio.adc.aka
+core    com.jio.adc.embedded
+core    com.jio.backgroundscheduler
+core    com.jio.stb.remotediagnose
+core    com.jio.stb.bot
+core    com.jio.screensaver
+core    com.jio.httpupdate
+core    com.jio.usbupdate
+
+strict  com.jio.store
+strict  com.jio.media.jionewsstb
+strict  com.jio.jiocloudpc
+strict  com.jiostb.jiogames
+strict  com.aksys.jiogamepad

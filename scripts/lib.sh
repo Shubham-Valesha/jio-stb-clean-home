@@ -10,6 +10,7 @@ GUIDE_DIR="$REPO_ROOT/vendor/STB-Comprehensive-Guide/Enable DeveloperOptions"
 COMPOSE_FILE="$GUIDE_DIR/tls/docker-compose.yml"
 LAUNCHER_DIR="$REPO_ROOT/vendor/STB-Comprehensive-Guide/Custom Launcher"
 STATE_DIR="$REPO_ROOT/.state"
+PACKAGES_FILE="$REPO_ROOT/packages.txt"
 NBI_URL="${NBI_URL:-http://127.0.0.1:7557}"
 STB_IP="${STB_IP:-192.168.10.2}"
 LAPTOP_IP="192.168.10.1"
@@ -63,6 +64,14 @@ require_root() {
 
 require_cmd() {
   command -v "$1" >/dev/null 2>&1 || die "Missing '$1'. Install it first, then retry."
+}
+
+# Print one package group from packages.txt. The manifest is the only place
+# package names are written down, so clean/restore/docs cannot drift apart.
+pkg_list() {
+  local group="$1"
+  [ -f "$PACKAGES_FILE" ] || die "Missing package list: $PACKAGES_FILE"
+  awk -v g="$group" '$1 == g { print $2 }' "$PACKAGES_FILE"
 }
 
 # First wired Ethernet interface reported by NetworkManager (Linux) or
@@ -220,6 +229,19 @@ docker_daemon_up() {
   fi
 }
 
+# Kill the Python DHCP/DNS/TLS helper. Safe to run when nothing is running.
+stop_helpers() {
+  pkill -f pass_front.py 2>/dev/null || true
+  pkill -f eth_server.py  2>/dev/null || true
+}
+
+# Stop the helper and the ACS containers. start-acs calls stop_helpers only, so
+# a restart does not pay for tearing the containers down.
+stop_stack() {
+  stop_helpers
+  compose_run -f "$COMPOSE_FILE" down
+}
+
 # adb may keep a stale "offline" transport for an address we already know.
 adb_connect() {
   local target="$1"
@@ -227,6 +249,31 @@ adb_connect() {
   adb connect "$target" >/dev/null 2>&1 || true
   sleep 1
   adb devices -l | awk -v t="$target" '$1==t {print $2}'
+}
+
+# First ADB-over-LAN target advertised by mDNS (may be empty).
+discover_adb_target() {
+  adb mdns services 2>/dev/null | awk '/_adb\._tcp/ {print $3; exit}' || true
+}
+
+# Resolve an explicit target (or discover one), attach, and print it. Exits with
+# a readable error when the box is missing or still unauthorised. Every script
+# that talks to the box uses this instead of copying the connect dance.
+resolve_adb_target() {
+  local target="${1:-}" state
+  require_cmd adb
+  [ -n "$target" ] || target="$(discover_adb_target)"
+  [ -n "$target" ] || die "Box not found. Pass its address: $0 192.168.10.2:5555"
+  state="$(adb_connect "$target" || true)"
+  [ "$state" = "device" ] || die "ADB is not connected to $target (state: ${state:-none})"
+  printf '%s\n' "$target"
+}
+
+# adb shell with the target already selected.
+box_shell() {
+  local target="$1"
+  shift
+  adb -s "$target" shell "$@"
 }
 
 # True when a TCP port accepts a connection. macOS nc wants -G (seconds) for

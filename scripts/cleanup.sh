@@ -7,9 +7,7 @@ source "$(dirname "$0")/lib.sh"
 require_root
 
 info "Stopping helper and containers"
-pkill -f pass_front.py 2>/dev/null || true
-pkill -f eth_server.py  2>/dev/null || true
-compose_run -f "$COMPOSE_FILE" down 2>/dev/null || true
+stop_stack 2>/dev/null || true
 
 if is_macos; then
   info "Restoring the macOS firewall and network service"

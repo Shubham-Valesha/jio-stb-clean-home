@@ -7,7 +7,7 @@ source "$(dirname "$0")/lib.sh"
 
 require_cmd adb
 
-target="$(adb mdns services 2>/dev/null | awk '/_adb\._tcp/ {print $3; exit}' || true)"
+target="$(discover_adb_target)"
 if [ -z "$target" ]; then
   die "Box not found over mDNS.
   - Is it powered on and on the same network as this laptop?

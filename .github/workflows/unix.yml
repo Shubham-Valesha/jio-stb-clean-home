@@ -1,46 +1,63 @@
-name: Linux
+name: Unix (Linux and macOS)
 
 on:
   push:
     paths:
       - 'scripts/**'
+      - 'packages.txt'
       - 'AGENTS.md'
       - 'README.md'
       - 'llms.txt'
-      - '.github/workflows/linux.yml'
+      - '.github/workflows/unix.yml'
   pull_request:
     paths:
       - 'scripts/**'
+      - 'packages.txt'
       - 'AGENTS.md'
       - 'README.md'
       - 'llms.txt'
-      - '.github/workflows/linux.yml'
+      - '.github/workflows/unix.yml'
   workflow_dispatch:
 
 jobs:
   smoke:
-    name: Syntax, entry points, root guard, docs
-    runs-on: ubuntu-latest
+    name: Bash, parsers, entry points, docs (${{ matrix.platform }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux
+          - os: macos-latest
+            platform: macos
+
+    # /bin/bash is Bash 3.2 on macOS, so every step runs against the shell a
+    # stock Mac ships. Ubuntu's /bin/bash is 5.x, so the same steps cover both.
+    defaults:
+      run:
+        shell: /bin/bash -eo pipefail {0}
+
+    env:
+      WANT_PLATFORM: ${{ matrix.platform }}
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Shell and Python syntax
-        shell: bash
+      - name: Bash and Python syntax
         run: |
           for f in scripts/*.sh scripts/tests/*.sh; do
-            bash -n "$f"
+            /bin/bash -n "$f"
             echo "  ok $f"
           done
-          python3 -m py_compile scripts/acs.py scripts/check-docs.py
+          python3 -m py_compile scripts/acs.py scripts/check-docs.py scripts/tests/acs-test.py
           echo 'python: OK'
 
       - name: macOS network parsers (shared shell code)
-        shell: bash
-        run: bash scripts/tests/macos-net-test.sh
+        run: /bin/bash scripts/tests/macos-net-test.sh
 
       - name: shellcheck (errors only)
-        shell: bash
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck
@@ -48,22 +65,28 @@ jobs:
           echo 'shellcheck: OK'
 
       - name: Entry points
-        shell: bash
         run: |
-          bash scripts/stb.sh help
-          bash scripts/stb.sh help | grep -q 'next'
+          /bin/bash scripts/stb.sh help
+          /bin/bash scripts/stb.sh help | grep -q 'next'
 
-          out="$(bash scripts/stb.sh next || true)"
+          out="$(/bin/bash scripts/stb.sh next || true)"
           echo "$out"
-          echo "$out" | grep -q '^PLATFORM=linux'
+          echo "$out" | grep -q "^PLATFORM=$WANT_PLATFORM"
           echo "$out" | grep -q '^NEXT_ACTION='
           echo "$out" | grep -q '^NEXT_INSTRUCTION='
 
+      - name: Doctor reaches its summary
+        run: |
+          # A runner has no Docker engine and maybe no box, so failures are
+          # expected. What matters is that doctor runs to the summary.
+          /bin/bash scripts/stb.sh doctor > doctor.txt 2>&1 || true
+          cat doctor.txt
+          grep -Eq '[0-9]+ pass, [0-9]+ warn, [0-9]+ fail' doctor.txt
+
       - name: Root guard is agent-friendly
-        shell: bash
         run: |
           set +e
-          out="$(bash scripts/stb.sh setup 2>&1)"
+          out="$(/bin/bash scripts/stb.sh setup 2>&1)"
           code=$?
           set -e
           echo "$out"
@@ -74,40 +97,39 @@ jobs:
           echo "$out" | grep -Eq '^NEXT_COMMAND=sudo bash /.+/scripts/stb\.sh setup$'
 
       - name: Unlock flags
-        shell: bash
         run: |
-          bash scripts/unlock-adb.sh --help | grep -q -- '--queue'
-          bash scripts/unlock-adb.sh --help | grep -q -- '--wait-only'
+          /bin/bash scripts/unlock-adb.sh --help | grep -q -- '--queue'
+          /bin/bash scripts/unlock-adb.sh --help | grep -q -- '--wait-only'
           set +e
-          bash scripts/unlock-adb.sh --queue --wait-only 2>&1 | grep -q 'not both'
+          /bin/bash scripts/unlock-adb.sh --queue --wait-only 2>&1 | grep -q 'not both'
           code=${PIPESTATUS[0]}
           set -e
           [ "$code" -eq 1 ]
 
       - name: Queued-task marker
-        shell: bash
         run: |
           # A queued ADB task must be visible to `next`, and a stale marker must
           # not wedge the loop.
-          out="$(bash scripts/stb.sh next || true)"
+          out="$(/bin/bash scripts/stb.sh next || true)"
           echo "$out" | grep -q '^UNLOCK_QUEUED=no'
 
           mkdir -p .state
           date +%s > .state/unlock-queued
-          out="$(bash scripts/stb.sh next || true)"
+          out="$(/bin/bash scripts/stb.sh next || true)"
           echo "$out" | grep -q '^UNLOCK_QUEUED=yes'
 
           echo 1 > .state/unlock-queued
-          out="$(bash scripts/stb.sh next || true)"
+          out="$(/bin/bash scripts/stb.sh next || true)"
           echo "$out" | grep -q '^UNLOCK_QUEUED=no'
           [ ! -f .state/unlock-queued ]
 
-      - name: Docs links
-        shell: bash
+      - name: Shared GenieACS queue logic
+        run: python3 scripts/tests/acs-test.py
+
+      - name: Docs links and package manifest
         run: python3 scripts/check-docs.py
 
       - name: Agent entry points
-        shell: bash
         run: |
           # The agent may start from a pasted URL, so the bootstrap must be
           # discoverable and consistent in every entry file.

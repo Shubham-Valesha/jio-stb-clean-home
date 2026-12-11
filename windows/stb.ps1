@@ -53,6 +53,7 @@ $LauncherDir = Join-Path $VendorDir 'STB-Comprehensive-Guide'
 $LauncherDir = Join-Path $LauncherDir 'Custom Launcher'
 $LauncherApk = Join-Path $LauncherDir 'app-release.apk'
 $StateDir = Join-Path $RepoRoot '.state'
+$PackagesFile = Join-Path $RepoRoot 'packages.txt'
 $NetworkStateFile = Join-Path $StateDir 'windows-network.json'
 $HelperPidFile = Join-Path $StateDir 'windows-helper.pid'
 $AcsScript = Join-Path $RepoRoot 'scripts\acs.py'
@@ -520,12 +521,35 @@ function Ensure-Python {
     Write-Ok "Python: $($script:PyExe) $($script:PyPre -join ' ') (pycryptodome ok)"
 }
 
-function Invoke-Py([string[]]$PyArgs) {
+# Read one package group from packages.txt. The same file feeds the Unix
+# scripts, so clean/restore cannot drift between platforms.
+function Get-BoxPackages([string]$Group) {
+    if (-not (Test-Path $PackagesFile)) {
+        Stop-WithError "Missing package list: $PackagesFile"
+    }
+    foreach ($line in Get-Content -Path $PackagesFile) {
+        $fields = $line.Trim() -split '\s+'
+        if ($fields.Count -ge 2 -and $fields[0] -eq $Group) { $fields[1] }
+    }
+}
+
+# Run scripts/acs.py. The GenieACS queue logic (wait/clear/queue) lives there
+# and is shared with the Unix scripts. -Quiet lets the caller handle a failure
+# (the unlock wait prints its own power-cycle instruction).
+function Invoke-Acs([string[]]$AcsArgs, [switch]$Quiet) {
+    if (-not $script:PyExe) { Ensure-Python }
+
     $all = @()
     if ($script:PyPre) { $all += $script:PyPre }
-    $all += $PyArgs
-    & $script:PyExe @all | Out-Host
-    return $LASTEXITCODE
+    $all += @($AcsScript) + $AcsArgs
+
+    $output = & $script:PyExe @all 2>&1
+    $code = $LASTEXITCODE
+    if ($code -ne 0) {
+        if ($Quiet) { return $null }
+        Stop-WithError ("acs.py failed: " + (($output | Out-String).Trim()))
+    }
+    return $output
 }
 
 function Resolve-Adb {
@@ -629,6 +653,12 @@ function Get-AdbState([string]$Address) {
     return 'unknown'
 }
 
+# Address for clean/restore: -Target wins, else the box on the direct cable.
+function Get-BoxAddress {
+    if ($Target) { return $Target }
+    return "${StbIp}:5555"
+}
+
 function Connect-Adb([string]$Address, [switch]$Prompt) {
     $state = Get-AdbState $Address
 
@@ -654,49 +684,7 @@ function Connect-Adb([string]$Address, [switch]$Prompt) {
 # ---------------------------------------------------------------------------
 # GenieACS tasks
 # ---------------------------------------------------------------------------
-
-function Wait-ForDevice([int]$Seconds) {
-    $deadline = (Get-Date).AddSeconds($Seconds)
-    while ((Get-Date) -lt $deadline) {
-        try {
-            $devices = Invoke-RestMethod -Uri "$NbiUrl/devices/?projection=_id,_lastInform" -TimeoutSec 5 -ErrorAction Stop
-            $devices = @($devices) | Where-Object { $_._id }
-            if ($devices.Count -gt 0) {
-                $newest = $devices | Sort-Object -Property _lastInform -Descending | Select-Object -First 1
-                return $newest._id
-            }
-        }
-        catch { }
-        Start-Sleep -Seconds 3
-    }
-    return $null
-}
-
-function Clear-Tasks([string]$Device) {
-    $query = [uri]::EscapeDataString((@{ device = $Device } | ConvertTo-Json -Compress))
-    $tasks = Invoke-RestMethod -Uri "$NbiUrl/tasks/?query=$query" -TimeoutSec 5
-    $tasks = @($tasks)
-    $count = 0
-    foreach ($task in $tasks) {
-        if (-not $task._id) { continue }
-        Invoke-RestMethod -Uri "$NbiUrl/tasks/$($task._id)" -Method Delete -TimeoutSec 5 | Out-Null
-        $count++
-    }
-    Write-Ok "removed $count task(s)"
-}
-
-function Queue-Adb([string]$Device) {
-    $parameter = @('Device.JioSTB.USB.USBDebugging', $true, 'xsd:boolean')
-    $body = @{
-        name            = 'setParameterValues'
-        parameterValues = @(, $parameter)
-    } | ConvertTo-Json -Depth 6 -Compress
-
-    $encoded = [uri]::EscapeDataString($Device)
-    Invoke-RestMethod -Uri "$NbiUrl/devices/$encoded/tasks" -Method Post `
-        -ContentType 'application/json' -Body $body -TimeoutSec 5 | Out-Null
-    Write-Ok 'queued Device.JioSTB.USB.USBDebugging=true'
-}
+# The queue logic lives in scripts/acs.py (shared with the Unix scripts).
 
 # ---------------------------------------------------------------------------
 # Agent-facing state
@@ -955,7 +943,8 @@ function Invoke-Unlock {
         if (-not $device) {
             Write-Step 'Waiting for the box to check in (up to 2 min)'
             Write-Host '  If it is already on, power-cycle it: unplug the power plug, wait 5 s, plug it back in.'
-            $device = Wait-ForDevice 120
+            $out = Invoke-Acs @('wait', '--url', $NbiUrl, '--timeout', '120') -Quiet
+            if ($out) { $device = (($out | Out-String).Trim()) }
             if (-not $device) {
                 Write-Host ''
                 Write-Host 'POWER_CYCLE_NOW=1'
@@ -966,10 +955,10 @@ function Invoke-Unlock {
         Write-Ok "Box: $device"
 
         Write-Step 'Clearing queued tasks that could fault ahead of ours'
-        Clear-Tasks $device
+        Write-Ok ((Invoke-Acs @('clear', '--url', $NbiUrl, '--device', $device) | Out-String).Trim())
 
         Write-Step 'Queuing the ADB task'
-        Queue-Adb $device
+        Write-Ok ((Invoke-Acs @('queue', '--url', $NbiUrl, '--device', $device) | Out-String).Trim())
 
         Write-Step 'Restarting the ACS so it reloads the task queue'
         Invoke-Docker @('restart', 'genieacs') | Out-Null
@@ -1022,8 +1011,7 @@ function Invoke-Unlock {
 function Invoke-Clean {
     Ensure-Adb
 
-    $address = $Target
-    if (-not $address) { $address = "${StbIp}:5555" }
+    $address = Get-BoxAddress
 
     Connect-Adb $address -Prompt | Out-Null
 
@@ -1061,28 +1049,11 @@ function Invoke-Clean {
 
     Write-Step 'Applying the ad/telemetry/OTA lockdown'
 
-    $core = @(
-        'com.jio.stbadservice',
-        'com.jio.bioscopecontentservice',
-        'com.jio.systemstats',
-        'com.rjil.podlogservice',
-        'com.jio.adc.aka',
-        'com.jio.adc.embedded',
-        'com.jio.backgroundscheduler',
-        'com.jio.stb.remotediagnose',
-        'com.jio.stb.bot',
-        'com.jio.screensaver',
-        'com.jio.httpupdate',
-        'com.jio.usbupdate'
-    )
-
-    $strictPackages = @(
-        'com.jio.store',
-        'com.jio.media.jionewsstb',
-        'com.jio.jiocloudpc',
-        'com.jiostb.jiogames',
-        'com.aksys.jiogamepad'
-    )
+    $core = @(Get-BoxPackages 'core')
+    $strictPackages = @(Get-BoxPackages 'strict')
+    if ($core.Count -eq 0) {
+        Stop-WithError "No core packages in $PackagesFile"
+    }
 
     $packages = $core
     if ($Strict) { $packages = $core + $strictPackages }
@@ -1107,8 +1078,7 @@ function Invoke-Clean {
 function Invoke-Restore {
     Ensure-Adb
 
-    $address = $Target
-    if (-not $address) { $address = "${StbIp}:5555" }
+    $address = Get-BoxAddress
 
     Connect-Adb $address -Prompt | Out-Null
 
@@ -1117,25 +1087,8 @@ function Invoke-Restore {
     & $script:Adb -s $address shell 'pm enable com.iwedia.ui.rjio.launcher.reliance' 2>$null | Out-Null
 
     Write-Step 'Re-enabling packages'
-    $packages = @(
-        'com.jio.stbadservice',
-        'com.jio.bioscopecontentservice',
-        'com.jio.systemstats',
-        'com.rjil.podlogservice',
-        'com.jio.adc.aka',
-        'com.jio.adc.embedded',
-        'com.jio.backgroundscheduler',
-        'com.jio.stb.remotediagnose',
-        'com.jio.stb.bot',
-        'com.jio.screensaver',
-        'com.jio.httpupdate',
-        'com.jio.usbupdate',
-        'com.jio.store',
-        'com.jio.media.jionewsstb',
-        'com.jio.jiocloudpc',
-        'com.jiostb.jiogames',
-        'com.aksys.jiogamepad'
-    )
+    # restore re-enables everything the manifest knows about, strict included.
+    $packages = @(Get-BoxPackages 'core') + @(Get-BoxPackages 'strict')
     foreach ($package in $packages) {
         & $script:Adb -s $address shell "pm enable $package" 2>$null | Out-Null
     }

@@ -278,17 +278,17 @@ Things worth knowing:
 Two checks need no box, no cable and no admin:
 
 ```powershell
-.\windows\stb.ps1 doctor         # tools, Docker mode, network, firewall
-.\windows\tests\queue-test.ps1   # the GenieACS queue logic against a mock
+.\windows\stb.ps1 doctor            # tools, Docker mode, network, firewall
+python scripts\tests\acs-test.py    # the shared GenieACS queue logic
 ```
 
-The second one starts a throwaway HTTP server, loads the three task functions
-from `stb.ps1`, and asserts that it polls the right device, deletes the old
-tasks, and queues only `USBDebugging`. It takes a few seconds and exits `0` on
-success.
+The second one starts a throwaway HTTP server and runs `scripts/acs.py`, the
+same client the Unix scripts use. So the task queue has one implementation and
+one test on every platform. It takes a few seconds and exits `0` on success.
 
-CI runs the same checks on a real `windows-latest` runner for every change under
-`windows/` — see [`.github/workflows/windows.yml`](.github/workflows/windows.yml).
+CI runs the checks on a real `windows-latest` runner for every change under
+`windows/`, plus the shared package list and ACS test — see
+[`.github/workflows/windows.yml`](.github/workflows/windows.yml).
 
 Running it on real hardware for the first time? Follow
 [`windows/TESTING.md`](windows/TESTING.md) — a per-box test card with checkpoints
@@ -358,7 +358,7 @@ bash scripts/tests/macos-net-test.sh    # the networksetup parsers, with stubs
 ```
 
 CI runs those plus Bash 3.2 syntax and the entry points on a real `macos-latest`
-runner — see [`.github/workflows/macos.yml`](.github/workflows/macos.yml).
+runner — see [`.github/workflows/unix.yml`](.github/workflows/unix.yml).
 
 What still needs real hardware: the same four physical bits as Windows — DHCP/DNS
 answering on the cable, the box checking in, the TLS front-end being accepted, and
@@ -903,6 +903,11 @@ The Windows port (`windows/stb.ps1`) is a PowerShell translation of the same
 procedure: same lab addresses, same one-task rule, same package list. It is
 newer than the Linux scripts, so if a Windows-specific step misbehaves,
 `.\windows\stb.ps1 doctor` names the broken link in the chain.
+
+Two files are shared so the ports cannot drift: `packages.txt` is the only place
+the disabled packages are listed, and `scripts/acs.py` is the only GenieACS task
+client (both platforms call it). `scripts/check-docs.py` fails CI if a script or
+one of the docs starts carrying its own copy.
 
 The macOS port keeps the same Bash entry point and swaps only the laptop side:
 Homebrew for packages, `networksetup` for the cable, `socketfilterfw` for the

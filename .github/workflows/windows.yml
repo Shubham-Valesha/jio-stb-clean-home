@@ -4,18 +4,22 @@ on:
   push:
     paths:
       - 'windows/**'
+      - 'packages.txt'
       - 'scripts/acs.py'
+      - 'scripts/tests/acs-test.py'
       - '.github/workflows/windows.yml'
   pull_request:
     paths:
       - 'windows/**'
+      - 'packages.txt'
       - 'scripts/acs.py'
+      - 'scripts/tests/acs-test.py'
       - '.github/workflows/windows.yml'
   workflow_dispatch:
 
 jobs:
   smoke:
-    name: Parse, help, doctor, queue logic
+    name: Parse, help, doctor, shared logic
     runs-on: windows-latest
 
     steps:
@@ -37,6 +41,32 @@ jobs:
             exit 1
           }
           'parse: OK'
+
+      - name: Read the shared package manifest
+        shell: pwsh
+        run: |
+          # clean and restore read packages.txt through this function, so make
+          # sure it is present and returns both groups.
+          $tokens = $null
+          $errors = $null
+          $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Resolve-Path 'windows/stb.ps1'), [ref]$tokens, [ref]$errors)
+          $fn = $ast.FindAll({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+            $node.Name -eq 'Get-BoxPackages'
+          }, $true) | Select-Object -First 1
+          if (-not $fn) { Write-Error 'Get-BoxPackages not found'; exit 1 }
+          . ([scriptblock]::Create($fn.Extent.Text))
+          $PackagesFile = (Resolve-Path 'packages.txt').Path
+
+          $core = @(Get-BoxPackages 'core')
+          $strict = @(Get-BoxPackages 'strict')
+          if ($core.Count -eq 0 -or $strict.Count -eq 0) {
+            Write-Error 'packages.txt did not return both groups'
+            exit 1
+          }
+          "packages: $($core.Count) core + $($strict.Count) strict"
 
       - name: Help runs and exits 0
         shell: pwsh
@@ -91,18 +121,11 @@ jobs:
           Remove-Item -Path .state/unlock-queued -Force
           exit 0
 
-      - name: GenieACS queue logic
+      - name: Shared GenieACS queue logic
         shell: pwsh
         run: |
-          pwsh -NoProfile -File ./windows/tests/queue-test.ps1
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-          exit 0
-
-      - name: Queue logic under Windows PowerShell 5.1
-        shell: pwsh
-        run: |
-          # stb.cmd launches powershell.exe (5.1), so the queue logic must work
-          # there too, not just in PowerShell 7.
-          powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./windows/tests/queue-test.ps1
+          # scripts/acs.py is used by the Unix scripts and by stb.ps1, so this
+          # one test guards the queue on every platform.
+          python scripts/tests/acs-test.py
           if ($LASTEXITCODE -ne 0) { exit 1 }
           exit 0

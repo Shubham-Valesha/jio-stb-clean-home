@@ -132,8 +132,8 @@ if [ "$state" != "device" ]; then
 fi
 [ "$state" = "device" ] || die "Still '$state'. Re-run: bash scripts/stb.sh unlock --wait-only (or: adb kill-server && adb connect $TARGET)"
 
-MODEL="$(adb -s "$TARGET" shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
-BUILD="$(adb -s "$TARGET" shell getprop ro.build.display.id 2>/dev/null | tr -d '\r')"
+MODEL="$(box_shell "$TARGET" getprop ro.product.model 2>/dev/null | tr -d '\r')"
+BUILD="$(box_shell "$TARGET" getprop ro.build.display.id 2>/dev/null | tr -d '\r')"
 ok "ADB connected: $MODEL ($BUILD)"
 clear_queued
 

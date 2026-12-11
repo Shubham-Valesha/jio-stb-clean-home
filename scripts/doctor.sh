@@ -215,11 +215,11 @@ if [ "$HAVE_ADB" = yes ]; then
   if [ "$state" = "device" ]; then
     ADB_DEVICE=yes
     pass "adb has an authorised device at $TARGET"
-    MODEL="$(adb -s "$TARGET" shell getprop ro.product.model 2>/dev/null | tr -d '\r')"
-    build="$(adb -s "$TARGET" shell getprop ro.build.display.id 2>/dev/null | tr -d '\r')"
+    MODEL="$(box_shell "$TARGET" getprop ro.product.model 2>/dev/null | tr -d '\r')"
+    build="$(box_shell "$TARGET" getprop ro.build.display.id 2>/dev/null | tr -d '\r')"
     [ -n "$MODEL" ] && pass "model $MODEL ($build)"
-    if adb -s "$TARGET" shell pm path com.gathin.tvhome >/dev/null 2>&1; then
-      home="$(adb -s "$TARGET" shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' 2>/dev/null | tail -1 | tr -d '\r')"
+    if box_shell "$TARGET" pm path com.gathin.tvhome >/dev/null 2>&1; then
+      home="$(box_shell "$TARGET" 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME' 2>/dev/null | tail -1 | tr -d '\r')"
       if printf '%s' "$home" | grep 'com.gathin.tvhome' >/dev/null; then
         CLEAN_HOME=yes
         pass "clean home is the default launcher"
@@ -287,7 +287,7 @@ elif [ "$ADB_PORT" = open ] && [ "$ADB_DEVICE" != yes ]; then
   NEXT_INSTRUCTION="ADB is open on the box but this laptop is not attached. Run the connect step; if the TV asks, tick 'Always allow' and press Allow."
 elif [ "$CLEAN_HOME" = no ]; then
   NEXT_ACTION=clean
-  NEXT_COMMAND="bash $ENTRY clean 192.168.10.2:5555"
+  NEXT_COMMAND="bash $ENTRY clean $STB_IP:5555"
   NEXT_INSTRUCTION="Install the clean home and disable ads, telemetry and OTA."
 else
   NEXT_ACTION="done"

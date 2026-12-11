@@ -25,8 +25,7 @@ info "Starting GenieACS + MongoDB"
 compose_run -f "$COMPOSE_FILE" up -d
 
 info "Restarting the DHCP/DNS/TLS helper"
-pkill -f pass_front.py 2>/dev/null || true
-pkill -f eth_server.py  2>/dev/null || true
+stop_helpers
 sleep 1
 : > "$GUIDE_DIR/tls/pass_front.log"
 

@@ -104,24 +104,32 @@ def cmd_queue(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    # --url works before or after the subcommand. The subparser version uses
+    # SUPPRESS so it does not overwrite a value already given before it.
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--url", default=argparse.SUPPRESS,
+                        help="GenieACS NBI base URL")
     p.add_argument("--url", default="http://127.0.0.1:7557",
                    help="GenieACS NBI base URL (default: %(default)s)")
     sub = p.add_subparsers(dest="command", required=True)
 
-    w = sub.add_parser("wait", help="wait for a box to check in and print its id")
+    w = sub.add_parser("wait", parents=[common],
+                       help="wait for a box to check in and print its id")
     w.add_argument("--timeout", type=int, default=120)
     w.add_argument("--interval", type=float, default=3)
     w.set_defaults(func=cmd_wait)
 
-    c = sub.add_parser("clear", help="delete every queued task for a box")
+    c = sub.add_parser("clear", parents=[common],
+                       help="delete every queued task for a box")
     c.add_argument("--device", required=True)
     c.set_defaults(func=cmd_clear)
 
-    q = sub.add_parser("queue", help="queue only USBDebugging=true")
+    q = sub.add_parser("queue", parents=[common],
+                       help="queue only USBDebugging=true")
     q.add_argument("--device", required=True)
     q.set_defaults(func=cmd_queue)
 
-    l = sub.add_parser("list", help="list known boxes")
+    l = sub.add_parser("list", parents=[common], help="list known boxes")
     l.set_defaults(func=cmd_list)
     return p
 
