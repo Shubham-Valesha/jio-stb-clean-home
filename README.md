@@ -3,8 +3,9 @@
 Turn a JioFiber set-top box into an **ad-free box with a clean launcher** — with
 one laptop, one LAN cable, and about 15 minutes.
 
-No root on the box. No firmware flashing. Every streaming app keeps working.
-Everything is reversible with one script.
+No root on the box. No firmware flashing. Netflix stays; Jio bloat and the other
+preinstalled OTT apps are removed for your user. Everything is reversible with a
+per-unit backup and rollback script.
 
 ![The flow: stock Jio launcher, three steps, clean home](docs/img/flow.gif)
 
@@ -108,16 +109,20 @@ The box runs a TR-069 (CWMP) client. On boot it phones home to Jio's server and
 asks what to do. We answer that call locally and tell it to switch on ADB. Then
 we use ADB to clean it up.
 
-| Removed | Kept |
+| Removed / disabled for user 0 | Kept |
 |---|---|
-| Ad service and promo-content service | JioTV+ and Live TV |
-| Analytics and telemetry (ADC, system stats, pod log) | Netflix, Prime Video, Hotstar, Sun NXT, Zee5, SonyLIV, Hoichoi |
-| Remote diagnostics and the promo bot | Remote control, casting, Settings |
-| OTA updaters and automatic updates | Wi-Fi, Bluetooth, voice assistant |
-| The stock ad-filled launcher (for your user only) | Jio Store (unless you pass `--strict`) |
+| Jio ads, promo content, analytics, telemetry and diagnostics | Netflix (`com.netflix.ninja`, `com.netflix.partnertoken`) |
+| OTA/FOTA updaters, command-push and remote-diagnose apps | Hardware and TV services (`com.jio.stb.jioservice`, `com.jio.sdk`, Bluetooth, remote, TIF, DIAL) |
+| The stock ad-filled Jio launcher and Jio Store | Stock Android TV Settings for Wi-Fi and Settings |
+| Preinstalled OTT apps except Netflix (Prime Video, Hotstar, SonyLIV, Zee5, Sun NXT) | System overlays and `com.droidlogic.*` |
 
-The stock launcher is **uninstalled for the current user**, not deleted from the
-system, so the restore script can bring it back.
+The stock launcher, Jio bloat and OTT apps are **uninstalled for the current
+user**, not deleted from the system, and the Jio settings app is disabled for
+user 0. Before touching anything, `clean` saves the stock launcher APK, disabled
+packages, any existing CleanYourTV `config.json`/wallpapers and the Android
+settings to `.state/backups/<unit>/` and writes a `rollback.ps1` and
+`rollback.sh` for that box. The backup folder is named from the model and build,
+never the serial number.
 
 **What it does not do:** no root, no firmware, no bootloader, no DRM, no
 subscription bypass. It changes settings on a device you own.
@@ -142,6 +147,12 @@ subscription bypass. It changes settings on a device you own.
 
 ## How the agent drives it
 
+Every new chat is treated as a **new device**: the agent starts from the top of
+the loop, even if an earlier session finished on this laptop. If ADB is already
+enabled on the box for that session, say **"ADB activated"** and the agent skips
+setup, start and unlock and goes straight to the next step (`clean`, or `verify`
+if the clean home is already applied).
+
 Under the hood the agent loops on one command, `next`, which prints `KEY=value`
 state plus a single `NEXT_ACTION`, a literal `NEXT_COMMAND`, and a
 plain-language `NEXT_INSTRUCTION`. The agent does the action, re-runs `next`, and
@@ -164,19 +175,20 @@ the same commands it runs, so you can follow along or take over at any point.
 
 ## Is my box supported?
 
-| Model | Android | Firmware tested | Clean home + ads off | ADB after a reboot |
+| Model | Android | Firmware tested | Clean home + ads off | Developer Options + ADB after a reboot |
 |---|---|---|---|---|
-| `JMSC200A` | 11 | `25.1.23` | ✅ | Works while the local server is reachable at boot |
-| `JMSD200A` | 11 | `25.1.9`  | ✅ | Drops if the box boots without it — redo the cable |
+| `JMSC200A` | 11 | `25.1.23` | ✅ | ✅ persists across reboots |
+| `JMSD200A` | 11 | `25.1.9`  | ✅ | ✅ persists across reboots |
 | `JMSK200A` | 11 | not tested | likely works | likely the same as `JMSC200A` |
 | JHS / other families | — | — | ❌ unsupported | different certificate chain |
 
 Check yours before you start: **Settings → About**, or the label on the bottom.
 The firmware string looks like `JioSTB-<MODEL>-<version>`.
 
-The ad-free result is stored **on the box** and survives reboots. ADB is the only
-part tied to the laptop — it is a maintenance channel, not something the box needs
-to stay clean.
+The ad-free result is stored **on the box** and survives reboots. The unlock
+step also enables Developer Options and ADB through Android's global settings
+(`development_settings_enabled=1` and `adb_enabled=1`), so both persist across
+reboots without the laptop — verified on both tested models.
 
 > Tried it on another model? Please
 > [open a model report](https://github.com/Shubham-Valesha/jio-stb-clean-home/issues/new?template=model-report.md)
@@ -256,6 +268,7 @@ The Linux, macOS and Windows commands line up exactly:
 | Start the server | `sudo bash scripts/stb.sh start` | `.\windows\stb.ps1 start` |
 | Turn on ADB | `bash scripts/stb.sh unlock` (queue, boot, then `--wait-only`) | `.\windows\stb.ps1 unlock` |
 | Clean the box | `bash scripts/stb.sh clean 192.168.10.2:5555` | `.\windows\stb.ps1 clean` |
+| Verify after reboot | `bash scripts/stb.sh verify 192.168.10.2:5555` | `.\windows\stb.ps1 verify` |
 | Restore the box | `bash scripts/stb.sh restore 192.168.10.2:5555` | `.\windows\stb.ps1 restore` |
 | Restore the laptop | `sudo bash scripts/stb.sh cleanup` | `.\windows\stb.ps1 cleanup` |
 
@@ -287,8 +300,8 @@ same client the Unix scripts use. So the task queue has one implementation and
 one test on every platform. It takes a few seconds and exits `0` on success.
 
 CI runs the checks on a real `windows-latest` runner for every change under
-`windows/`, plus the shared package list and ACS test — see
-[`.github/workflows/windows.yml`](.github/workflows/windows.yml).
+`windows/`, plus the shared package/apps manifests, rollback template and ACS
+test — see [`.github/workflows/windows.yml`](.github/workflows/windows.yml).
 
 Running it on real hardware for the first time? Follow
 [`windows/TESTING.md`](windows/TESTING.md) — a per-box test card with checkpoints
@@ -486,7 +499,12 @@ bash scripts/stb.sh unlock
 It clears the task queue, queues **one** task (`USBDebugging=true`), restarts the
 server, then asks you to **power-cycle the box again**. Do that.
 
-**Checkpoint:** it prints `ADB connected: <MODEL> (<FIRMWARE>)`.
+Once ADB connects, it also stores `development_settings_enabled=1` and
+`adb_enabled=1` on the box, so Developer Options and ADB survive reboots without
+the laptop.
+
+**Checkpoint:** it prints `ADB connected: <MODEL> (<FIRMWARE>)` and
+`Developer Options + ADB enabled and set to survive reboots`.
 
 If the TV shows **"Allow USB debugging?"**, tick **Always allow** and press
 **Allow** with the remote.
@@ -534,41 +552,137 @@ adb connect 192.168.10.2:5555
 bash scripts/stb.sh clean 192.168.10.2:5555
 ```
 
-This installs CleanYourTV, makes it the home screen, removes the stock launcher
-for your user, then disables the ad/telemetry/OTA services.
+`clean` runs the whole streamlined setup in order:
 
-**Checkpoint:** the box jumps to the clean home, and the output ends with
-`Done. Reboot the box once...`. Reboot it once and confirm it lands back on the
-clean home.
+1. **Backup first** into `.state/backups/<model>-<build>/`: the stock launcher
+   APK(s), `disabled_packages.txt`, any existing CleanYourTV `config.json` and
+   wallpapers, and the Android settings `clean` is about to change. It also
+   generates `rollback.ps1` and `rollback.sh` for that unit. If that folder
+   already holds a backup but the box is still stock (CleanYourTV is not
+   installed), it is a different unit with the same model/build: the old backup
+   is archived as `.state/backups/<unit>-<timestamp>/` and a fresh backup is
+   taken for this box. An already-cleaned box reuses its own backup.
+2. **CleanYourTV v3.6.0** (`versionCode 15`, HOME `priority="1000"`): install,
+   push `config.json` (`{"app_library": true, "tile_menu": true}`) through
+   ThemeProvider, grant location + `WRITE_SECURE_SETTINGS`, allow
+   `AUTO_START`/`APP_AUTO_START` + `appops write-settings`, register
+   `GuardRevival` as a notification listener, set
+   `user_setup_complete=1`/`tv_user_setup_complete=1`, lock
+   `com.gathin.tvhome/.MainActivity` as permanent Home, and bind
+   `HomeKeyService` + `InputKeyService`.
+3. **Uninstall for user 0** every package in the `core` and `ott` groups of
+   [`packages.txt`](packages.txt) with `pm uninstall --user 0` (Netflix and the
+   kept services are never touched).
+4. **Disable** the `disable` group (`com.rjil.jiostbsetting`) with
+   `pm disable-user --user 0`, so Wi-Fi and Settings open stock Android TV
+   Settings.
+5. **Lockdown flags**: `ota_disable_automatic_update=1`, `adb_enabled=1`,
+   `development_settings_enabled=1`; AdGuard Private DNS
+   (`private_dns_mode=hostname`, `private_dns_specifier=dns.adguard-dns.com`);
+   inactivity sleep off (`screen_off_timeout=2147483647`,
+   `stay_on_while_plugged_in=7`, `sleep_timeout=-1`,
+   `screensaver_activate_on_sleep=0`).
+6. **Optional apps** from [`apps.txt`](apps.txt): Cx File Explorer 2.4.0, Jio
+   Installer 1.0.0, NetMirrorTV and TizenTube Cobalt 2.0.3. The APKs are not
+   committed; put them in `vendor/apps/` (git-ignored) or pass `--apps-dir DIR`
+   / `-AppsDir DIR`. Missing APKs are skipped with a warning. Jio Installer may
+   show a one-time **ALLOW** prompt on the TV when it installs an APK.
+7. **Reboot once** and wait for ADB, then run `verify`: Home key,
+   `HomeKeyService`/`InputKeyService` with `Crashed services: []`, GuardRevival,
+   permissions, config, Wi-Fi SSID (hidden in output), clock/date, stock
+   Settings pills, Tile Menu, AdGuard DNS/ad-blocking, sleep-off flags and kept
+   services. The report is written to `.state/backups/<unit>/verify.txt` with
+   screenshots in `screenshots/`.
+
+On Windows the same flow is `.\windows\stb.ps1 clean` (use `-NoReboot` to skip
+the reboot and run `verify` later, `-ForceBackup` to refresh the backup, and
+`-Unit`/`-AppsDir` to override the folder names).
+
+**Checkpoint:** the box lands on CleanYourTV after the reboot and `verify`
+reports `0 fail`.
 
 ![The clean home screen](docs/img/clean-home.png)
 
 *CleanYourTV as the home screen.*
 
 <details>
-<summary>What exactly gets disabled</summary>
+<summary>What exactly gets removed, disabled and kept</summary>
 
-Ad, analytics, telemetry, diagnostics, OTA:
+`packages.txt` is the single source; the groups are:
+
+**`core` — uninstalled for user 0 (34 packages)**
 
 ```
-com.jio.stbadservice
-com.jio.bioscopecontentservice
-com.jio.systemstats
-com.rjil.podlogservice
+com.iwedia.ui.rjio.launcher.reliance
+com.jio.media.stb.ondemand.patchwall
+com.jio.tr069client
+com.jio.httpupdate
+com.jio.usbupdate
+com.jio.store
+com.rjil.jio.stb.commandreceiver
 com.jio.adc.aka
 com.jio.adc.embedded
 com.jio.backgroundscheduler
-com.jio.stb.remotediagnose
+com.jio.stb.rcuupdate
+com.aksys.jiogamepad
+com.jio.stbwidget
 com.jio.stb.bot
+com.jio.stbadservice
+com.jio.systemstats
+com.rjil.podlogservice
+com.jio.stb.remotediagnose
+com.jio.bioscopecontentservice
+com.jio.appoptimizer
+com.jio.smartmemorymanager
+com.jio.jiopay
+com.jiostb.jiogames
 com.jio.screensaver
-com.jio.httpupdate
-com.jio.usbupdate
+com.jio.stb.screensaver
+com.jio.universalsetup
+com.omni.simplesetup
+com.omni.sci
+com.jio.web
+com.jio.yt
+com.android.app.jio.voiceassist
+com.jio.myhome.mediasharedmp
+com.jiostb.fti
+com.jiostb.inactivitytimer
 ```
 
-Plus `settings put global ota_disable_automatic_update 1`.
+**`ott` — preinstalled OTT apps uninstalled for user 0 (5 packages; Netflix is kept)**
 
-`--strict` also disables `com.jio.store`, `com.jio.media.jionewsstb`,
-`com.jio.jiocloudpc`, `com.jiostb.jiogames`, `com.aksys.jiogamepad`.
+```
+com.amazon.amazonvideo.livingroom
+in.startv.hotstar
+com.jiotv.sonyliv
+com.zee5.aosp
+com.suntv.sunnxt
+```
+
+**`disable` — disabled for user 0, not uninstalled**
+
+```
+com.rjil.jiostbsetting
+```
+
+**`keep` — never removed (hardware/TV services and Netflix)**
+
+```
+com.jio.stb.jioservice
+com.jio.sdk
+com.iwedia.bluetoothconnectionservice
+com.jio.remote.btserver
+com.rjl.mobileremote.receiver
+com.jio.stb.tifextn
+com.jio.dialserver
+com.netflix.ninja
+com.netflix.partnertoken
+```
+
+System overlays and `com.droidlogic.*` are not in any removal group and stay
+installed. The stock launcher and Jio settings app carry stable roles in
+`packages.txt` so `restore`/rollback know which app to put back and which one
+was disabled.
 
 </details>
 
@@ -577,12 +691,19 @@ Plus `settings put global ota_disable_automatic_update 1`.
 
 ```bash
 T=192.168.10.2:5555
+bash scripts/stb.sh verify "$T"     # report + screenshots
 
 adb -s $T shell 'cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME'
 # must be com.gathin.tvhome/.MainActivity
 
 adb -s $T shell 'settings get global ota_disable_automatic_update'   # 1
-adb -s $T shell 'pm list packages -d' | wc -l                        # count
+adb -s $T shell 'settings get global adb_enabled'                    # 1
+adb -s $T shell 'settings get global private_dns_mode'               # hostname
+adb -s $T shell 'settings get global private_dns_specifier'          # dns.adguard-dns.com
+adb -s $T shell 'settings get system screen_off_timeout'             # 2147483647
+adb -s $T shell 'settings get global stay_on_while_plugged_in'       # 7
+adb -s $T shell 'settings get secure sleep_timeout'                  # -1
+adb -s $T shell 'settings get secure screensaver_activate_on_sleep'  # 0
 ```
 
 </details>
@@ -637,6 +758,7 @@ bash scripts/stb.sh doctor      # Linux / macOS
 | `unlock-adb.sh` says no box checked in | the box never Informed | boot it while the server is running |
 | ADB port is open but no device is attached | this PC has no adb transport, so the TV dialog cannot appear | `bash scripts/stb.sh unlock --wait-only` (Windows: `.\windows\stb.ps1 unlock -WaitOnly`) |
 | ADB port never opens | task missed the boot | re-run `unlock-adb.sh`, power-cycle |
+| Developer Options or ADB off after reboot | settings were not stored | re-run `unlock` (or `clean`); it sets `development_settings_enabled` and `adb_enabled` to `1` |
 | `adb` says `unauthorized` | dialog not accepted | wake the TV, accept "Always allow" |
 | `adb` says `offline` | stale transport | `adb kill-server && adb connect 192.168.10.2:5555` |
 | `more than one device` | old Wi-Fi transport listed | `adb disconnect <old-ip>:5555` |
@@ -704,18 +826,32 @@ bash scripts/stb.sh restore 192.168.10.2:5555
 .\windows\stb.ps1 restore
 ```
 
-That reinstalls the stock Jio launcher, re-enables every package, clears the
-accessibility and screensaver overrides, and unfreezes OTA. CleanYourTV stays
-installed; remove it with:
+That runs the per-unit rollback generated by `clean`
+(`.state/backups/<unit>/rollback.ps1` on Windows,
+`.state/backups/<unit>/rollback.sh` on Linux/macOS): it reinstalls the stock
+launcher APK from the backup if needed, reinstalls and re-enables every package
+in `core`, `ott` and `disable`, restores the CleanYourTV `config.json` and
+wallpapers saved before clean, and puts the captured Android settings back
+(OTA, Private DNS, sleep, accessibility, screensaver, setup flags). Optional
+apps installed by `clean` are removed unless you pass `-KeepApps` /
+`--keep-apps`. If no backup exists, `restore` falls back to reinstalling the
+manifest packages and clearing the clean settings. CleanYourTV stays installed;
+remove it with:
 
 ```bash
 adb -s 192.168.10.2:5555 uninstall com.gathin.tvhome
 ```
 
+`restore` leaves Developer Options and ADB enabled. To turn them off too, run:
+
+```bash
+adb -s 192.168.10.2:5555 shell 'settings put global adb_enabled 0; settings put global development_settings_enabled 0'
+```
+
 ### Undo one package
 
 ```bash
-adb -s 192.168.10.2:5555 shell pm enable com.jio.store
+adb -s 192.168.10.2:5555 shell cmd package install-existing --user 0 com.jio.store
 ```
 
 ### Factory reset
@@ -744,10 +880,13 @@ and move the cable back. See [How to use this](#how-to-use-this).
 </details>
 
 <details>
-<summary><b>Will Netflix / Prime / Hotstar / JioTV+ still work?</b></summary>
+<summary><b>Will Netflix still work? What happens to the other streaming apps?</b></summary>
 
-Yes. No streaming app is touched. Only Jio's ad, analytics, telemetry,
-diagnostics and update services are disabled.
+Netflix (`com.netflix.ninja` and `com.netflix.partnertoken`) is kept and still
+works. JioTV+, Prime Video, Hotstar, SonyLIV, Zee5 and Sun NXT are uninstalled
+for user 0, so they disappear from the launcher; `restore` (or `cmd package
+install-existing --user 0 <package>`) brings any of them back. Jio's ad,
+analytics, telemetry, diagnostics and update services are removed as well.
 
 </details>
 
@@ -762,24 +901,30 @@ No. Everything runs over ADB as the `shell` user. No `su`, no firmware changes.
 <summary><b>Does it survive a reboot?</b></summary>
 
 Yes. The launcher and the disabled packages are stored on the box and have been
-verified across reboots on both tested models. ADB is the exception on
-`JMSD200A`: it needs the cable again after a boot without the local server.
+verified across reboots on both tested models. The unlock step also enables
+Developer Options and ADB persistently (`development_settings_enabled=1` and
+`adb_enabled=1`), so both stay on after a reboot without the local server.
 
 </details>
 
 <details>
 <summary><b>Do I need the laptop after setup?</b></summary>
 
-No. Only if you want ADB back on `JMSD200A`, or want to change something later.
+No. The clean home, disabled packages, Developer Options and ADB all stay on
+the box. Plug the laptop in again only if you want to change something with
+ADB.
 
 </details>
 
 <details>
 <summary><b>Can I install new apps?</b></summary>
 
-Yes, through Jio Store — which the default cleanup keeps. These boxes have no
-Play Store. If you used `--strict`, re-enable it with
-`adb shell pm enable com.jio.store`.
+Yes. Jio Store is removed by the cleanup, so `clean` optionally installs the
+apps listed in [`apps.txt`](apps.txt) when their APKs are present in
+`vendor/apps/` (git-ignored) or a folder passed with `--apps-dir` / `-AppsDir`:
+Cx File Explorer 2.4.0, Jio Installer 1.0.0, NetMirrorTV and TizenTube Cobalt
+2.0.3. Missing APKs are skipped with a warning. Jio Installer may ask for a
+one-time **ALLOW** prompt on the TV the first time it installs an APK.
 
 </details>
 
@@ -787,16 +932,17 @@ Play Store. If you used `--strict`, re-enable it with
 <summary><b>Can I sideload my own APKs?</b></summary>
 
 Yes — over ADB. The cleanup installs the new launcher with `adb install`, so any
-APK installs the same way. Bring ADB back with the cable procedure, then:
+APK installs the same way. ADB stays on across reboots; on your home network,
+connect to the box's LAN address on port 5555, then:
 
 ```bash
-adb -s 192.168.10.2:5555 install -r your-app.apk
+adb -s <box-ip>:5555 install -r your-app.apk
 ```
 
 `adb install` works whether or not "install unknown apps" is enabled, because it
-is a shell-user install. On the box itself there is no Play Store, so Jio Store
-is the only built-in installer — which is exactly why the default cleanup keeps
-it.
+is a shell-user install. On the box itself there is no Play Store; the optional
+Cx File Explorer or Jio Installer apps can install APKs from a USB drive once
+their storage/install permissions are granted.
 
 </details>
 
@@ -904,10 +1050,14 @@ procedure: same lab addresses, same one-task rule, same package list. It is
 newer than the Linux scripts, so if a Windows-specific step misbehaves,
 `.\windows\stb.ps1 doctor` names the broken link in the chain.
 
-Two files are shared so the ports cannot drift: `packages.txt` is the only place
-the disabled packages are listed, and `scripts/acs.py` is the only GenieACS task
+Two manifests are shared so the ports cannot drift: `packages.txt` is the only
+place the removed/disabled/kept packages are listed (with stable roles for the
+stock launcher and Jio settings app), and `apps.txt` describes the optional
+APKs, their versions and permissions. `scripts/acs.py` is the only GenieACS task
 client (both platforms call it). `scripts/check-docs.py` fails CI if a script or
-one of the docs starts carrying its own copy.
+one of the docs starts carrying its own copy or if either manifest is malformed.
+The per-unit backup and generated rollback scripts live outside git in
+`.state/backups/<unit>/`, so nothing personal is ever committed.
 
 The macOS port keeps the same Bash entry point and swaps only the laptop side:
 Homebrew for packages, `networksetup` for the cable, `socketfilterfw` for the
@@ -926,6 +1076,10 @@ You do not even need to clone it yourself. Open
 The agent clones the repo, reads `AGENTS.md`, and runs the whole procedure. You
 still do the physical bits: plugging the cable, power-cycling the box, and
 accepting the dialog on the TV.
+
+Every new chat is a fresh start for a new box. If ADB is already activated on the
+box, mention **"ADB activated"** in your first message and the agent will skip
+setup, start and unlock and go straight to the next step (`clean`).
 
 If you already have the repo open in opencode, the bundled command does the same:
 

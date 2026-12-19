@@ -92,10 +92,13 @@ It clears stale tasks, queues **only** `USBDebugging`, restarts `genieacs`, then
 asks for a **second cold boot**. Use the remote to accept
 `Allow USB debugging?` → tick **Always allow**.
 
-- [ ] **Checkpoint:** `adb devices` shows `192.168.10.2:5555  device`.
+Once connected, it sets `development_settings_enabled=1` and `adb_enabled=1` so
+Developer Options and ADB persist across reboots without the local ACS.
 
-> On `JMSD200A` ADB does not survive a reboot without the ACS. That is expected
-> and does not affect the clean home.
+- [ ] **Checkpoint:** `adb devices` shows `192.168.10.2:5555  device`.
+- [ ] **Checkpoint:** `Developer Options + ADB enabled and set to survive reboots`.
+- [ ] **Checkpoint:** after a reboot without the local server,
+      `adb -s 192.168.10.2:5555 shell settings get global adb_enabled` prints `1`.
 
 ### 5. Clean the box
 
@@ -103,9 +106,26 @@ asks for a **second cold boot**. Use the remote to accept
 .\windows\stb.ps1 clean
 ```
 
-- [ ] **Checkpoint:** home resolves to `com.gathin.tvhome/.MainActivity`.
-- [ ] Reboot the box once: it lands on CleanYourTV, no Jio launcher, no ads.
-- [ ] Open JioTV+, Netflix, Prime Video, Hotstar, the remote and Settings.
+- [ ] **Checkpoint:** backup created under `.state\backups\<unit>\` with
+      `rollback.ps1` (no serial in the folder name).
+- [ ] **Checkpoint:** CleanYourTV v3.6.0 installed, `config.json` has
+      `app_library` + `tile_menu`, Home resolves to
+      `com.gathin.tvhome/.MainActivity`, and `HomeKeyService` +
+      `InputKeyService` are bound (`Crashed services: []`).
+- [ ] **Checkpoint:** `pm list packages` no longer shows the `core`/`ott`
+      packages from `packages.txt`; Netflix and the `keep` services remain.
+- [ ] **Checkpoint:** Settings/Wi-Fi resolve to `com.android.tv.settings/*`.
+- [ ] **Checkpoint:** optional apps from `apps.txt` installed when their APKs
+      were in `vendor\apps\`; Jio Installer may ask for a one-time **ALLOW**
+      prompt on the TV.
+- [ ] **Checkpoint:** the box rebooted once and `verify` reports `0 fail`
+      (report in `.state\backups\<unit>\verify.txt`, screenshots in
+      `screenshots\`).
+- [ ] After the reboot it lands on CleanYourTV with no Jio launcher/ads; the
+      Home key, Wi-Fi SSID, clock/date, Settings pills, Tile Menu and AdGuard
+      DNS all work, and inactivity sleep stays off.
+- [ ] Optional: run `.\windows\stb.ps1 restore` once to confirm rollback puts
+      the stock launcher and packages back, then clean again if needed.
 
 ### 6. Restore the laptop
 
@@ -143,8 +163,12 @@ For each box:
 
 - model and firmware string
 - `doctor-before.txt` / `doctor-after.txt`
+- `.state\backups\<unit>\verify.txt` and the screenshots (no personal data)
 - which checkpoint stopped, with the exact line
-- whether ADB was reachable after the final reboot (model-specific)
+- whether Developer Options + ADB were still enabled after the final reboot
+  (`development_settings_enabled=1`, `adb_enabled=1`), and whether Home key,
+  Wi-Fi SSID, clock/date, Settings pills, Tile Menu, AdGuard DNS and sleep-off
+  verified
 
-Do **not** include serial numbers, MAC addresses, device IDs or Wi-Fi passwords
-in a report.
+Do **not** include serial numbers, MAC addresses, device IDs, Wi-Fi names or
+Wi-Fi passwords in a report.
